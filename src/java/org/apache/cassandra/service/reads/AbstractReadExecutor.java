@@ -166,8 +166,11 @@ public abstract class AbstractReadExecutor
         {
             logger.trace("reading {} locally", readCommand.isDigestQuery() ? "digest" : "data");
             LocalReadRunnable localRead = new LocalReadRunnable(readCommand, handler, requestTime);
-            // When read routing is on, run the local read on the executor owning this partition's shard;
-            // otherwise (and on any declined route) the shared read stage, exactly as before.
+            // Already on the owning shard (ingress read routing): run inline. Otherwise, with read routing on,
+            // run it on the executor owning this partition's shard; else (and on any declined route) the
+            // shared read stage, exactly as before.
+            if (ShardReads.runOnOwner(command, localRead))
+                return;
             if (!(ShardReads.ENABLED && ShardReads.submitLocalRead(command, localRead)))
                 Stage.READ.maybeExecuteImmediately(localRead);
         }
@@ -215,6 +218,19 @@ public abstract class AbstractReadExecutor
                                                                     consistencyLevel,
                                                                     retry,
                                                                     coordinator);
+
+        // An inline read runs on the event loop that decoded it, which must never wait on another node: contact
+        // only the local replica (the snitch may rank a remote one first) and never speculate. Other CLs reach
+        // here only from reads nested in the request (e.g. an auth miss) and keep their normal plan.
+        if (ShardReads.isInline() && (consistencyLevel == ConsistencyLevel.ONE || consistencyLevel == ConsistencyLevel.LOCAL_ONE))
+        {
+            Replica self = replicaPlan.readCandidates().selfIfPresent();
+            if (self != null && self.isFull())
+                return new NeverSpeculatingReadExecutor(coordinator, cfs, command,
+                                                        replicaPlan.withContacts(EndpointsForToken.of(replicaPlan.contacts().token(), self)),
+                                                        requestTime, false);
+            ShardReads.markInlineNotLocal();
+        }
 
         // Speculative retry is disabled *OR*
         // 11980: Disable speculative retry if using EACH_QUORUM in order to prevent miscounting DC responses

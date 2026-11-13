@@ -26,28 +26,36 @@ import java.util.concurrent.TimeUnit;
 import com.codahale.metrics.Counter;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.QueryHandler;
-import org.apache.cassandra.cql3.QueryOptions;
 import org.apache.cassandra.cql3.QueryProcessor;
+import org.apache.cassandra.cql3.restrictions.StatementRestrictions;
 import org.apache.cassandra.cql3.statements.ModificationStatement;
+import org.apache.cassandra.cql3.statements.SelectStatement;
+import org.apache.cassandra.db.ConsistencyLevel;
 import org.apache.cassandra.db.DecoratedKey;
 import org.apache.cassandra.db.Keyspace;
 import org.apache.cassandra.db.MutationShardRouting;
+import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.schema.Schema;
 import org.apache.cassandra.schema.SchemaConstants;
 import org.apache.cassandra.schema.TableMetadata;
 import org.apache.cassandra.service.ClientState;
+import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.transport.messages.ExecuteMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_READ_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_ROUTING;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
@@ -71,6 +79,16 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * await can park). Apply-time hazards (views, CDC, legacy 2i) are left to {@code performLocally}'s check,
  * which routes those applies off-shard.
  *
+ * <p>Reads ({@link #READS_ENABLED}): a prepared single-partition {@link SelectStatement} routes the same way, so
+ * coordinate, local read and response all run on the owning shard and the local read runs inline there
+ * ({@code ShardReads.runOnOwner}). The read path is synchronous, so a routed read must never wait on another
+ * node: only RF=1 keyspaces at CL ONE/LOCAL_ONE route, and key-range, IN, token, index and filtering queries
+ * fall back. This is an experiment for single-node locality measurement, not RF=3-safe.
+ *
+ * <p>Inline reads ({@link #INLINE_READS}) take the same read shapes at CL ONE/LOCAL_ONE when this node is a full
+ * replica of the key, at any RF: the read executor then contacts only the local replica, so the event loop
+ * running it never waits on another node.
+ *
  * <p>Skeleton scope: single-column partition keys only. A composite key needs {@code CompositeType}
  * assembly from the bound components; until that is built such writes fall back (correct, unoptimized).
  */
@@ -83,27 +101,43 @@ public final class CqlShardRouter
     // registering in CassandraMetricsRegistry.metricGroups or the counter registration throws.
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
-    /** Master gate: this flag AND mutation shard routing (its flag + a periodic commitlog). Read once at
+    /** Write gate: this flag AND mutation shard routing (its flag + a periodic commitlog). Read once at
      *  startup — a mid-run flip would create mixed routed/unrouted windows. */
-    public static final boolean ENABLED =
+    public static final boolean WRITES_ENABLED =
         CQL_INGRESS_ROUTING.getBoolean() && MutationShardRouting.ROUTING_ENABLED;
+
+    /** Read gate: as {@link #WRITES_ENABLED}, for single-partition reads. */
+    public static final boolean READS_ENABLED =
+        CQL_INGRESS_READ_ROUTING.getBoolean() && MutationShardRouting.ROUTING_ENABLED;
+
+    public static final boolean ENABLED = WRITES_ENABLED || READS_ENABLED;
+
+    /** Run a routable read to completion on the event loop that decoded it ({@link #isInlineRead}). Independent of
+     *  shard routing. Read once at startup. */
+    public static final boolean INLINE_READS = CQL_INLINE_READS.getBoolean();
 
     /** Requests whose coordinate was routed to a shard executor at native ingress. */
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("CqlIngressRouted"));
     /** Requests left on the NTR pool: not an allowlisted single-partition write, unprepared, or an error. */
     private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("CqlIngressFallbacks"));
+    /** Reads run inline on the event loop that decoded them. */
+    private static final Counter inlineReads = Metrics.counter(FACTORY.createMetricName("CqlInlineReads"));
+    /** The subset of {@link #routed} that were reads. */
+    private static final Counter readsRouted = Metrics.counter(FACTORY.createMetricName("CqlIngressReadRouted"));
 
     // The invariant part of the predicate (everything derived from the statement's frozen metadata snapshot
     // and fixed CQL shape) is the per-write CPU cost — two isLocalSystemKeyspace scans and a keyspace lookup.
     // Memoize it per statement. Weak keys: the entry is collected once the statement is GC'd after the
     // prepared-statement cache evicts it, and any table schema change re-prepares to a NEW statement object,
     // so a stale metadata snapshot can never be served. The value never references the statement key.
-    private static final Cache<ModificationStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
+    private static final Cache<CQLStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
 
     private CqlShardRouter() {}
 
     public static long routedCount() { return routed.getCount(); }
     public static long fallbackCount() { return fallbacks.getCount(); }
+    public static long readRoutedCount() { return readsRouted.getCount(); }
+    public static long inlineReadCount() { return inlineReads.getCount(); }
 
     /**
      * @return the shard to run {@code request}'s coordinate on (its coordinator-local apply then runs
@@ -116,54 +150,17 @@ public final class CqlShardRouter
 
         try
         {
-            if (!(request instanceof ExecuteMessage))
+            Target target = resolve(request, WRITES_ENABLED, READS_ENABLED, false);
+            if (target == null)
                 return fallback();
 
-            // Custom query handlers run arbitrary code in getPrepared/execute; only route the built-in one.
-            if (!(ClientState.getCQLQueryHandler() instanceof QueryProcessor))
-                return fallback();
-
-            ExecuteMessage exec = (ExecuteMessage) request;
-
-            // Policy-neutral lookup: a normal getPrepared could trigger a system-table write (eviction) on
-            // the loop. A miss means unprepared/evicted -> normal path re-prepares.
-            QueryHandler.Prepared prepared = QueryProcessor.getPreparedNoTouch(exec.statementId);
-            if (prepared == null || !(prepared.statement instanceof ModificationStatement))
-                return fallback();
-
-            ModificationStatement stmt = (ModificationStatement) prepared.statement;
-
-            // The metadata-snapshot-invariant part of the predicate is memoized per statement; only the two
-            // runtime-mutable gates and the per-key work below are re-evaluated each request.
-            Plan plan = PLANS.get(stmt, CqlShardRouter::computePlan);
-            if (!plan.routable)
-                return fallback();
-
-            // Runtime-mutable, so NOT memoized. Denylist gate is JMX-settable; a miss does a synchronous
-            // distributed read, which must not run on a shard thread.
-            if (DatabaseDescriptor.getPartitionDenylistEnabled() && DatabaseDescriptor.getDenylistWritesEnabled())
-                return fallback();
-            // Transient replication is set by ALTER KEYSPACE, which has NO prepared-statement invalidation, so
-            // re-read the strategy every request. getReplicationStrategy() reads it off the live keyspace
-            // metadata (the Keyspace object is stable), so the cached reference still sees the change.
-            // maybeTryAdditionalReplicas can park the shard.
-            if (plan.keyspace.getReplicationStrategy().hasTransientReplicas())
-                return fallback();
-
-            List<ByteBuffer> values = exec.options.getValues();
-            int idx = plan.pkIndex;
-            if (idx < 0 || idx >= values.size())
-                return fallback();
-            ByteBuffer keyBytes = values.get(idx);
-            if (keyBytes == null || keyBytes == ByteBufferUtil.UNSET_BYTE_BUFFER)
-                return fallback();
-
-            DecoratedKey key = plan.metadata.partitioner.decorateKey(keyBytes);
-            OptionalInt shard = MutationShardRouting.shardForKey(plan.metadata, key);
+            OptionalInt shard = MutationShardRouting.shardForKey(target.plan.metadata, target.key);
             if (shard.isEmpty())
                 return fallback();
 
             routed.inc();
+            if (target.isRead)
+                readsRouted.inc();
             return shard;
         }
         catch (Throwable t)
@@ -176,6 +173,111 @@ public final class CqlShardRouter
     }
 
     /**
+     * @return true if {@code request} is a read this node can serve alone, so it may run to completion on the
+     *         netty event loop that decoded it ({@link #INLINE_READS}). Never throws.
+     */
+    public static boolean isInlineRead(Message.Request request)
+    {
+        if (!INLINE_READS)
+            return false;
+
+        try
+        {
+            if (resolve(request, false, true, true) == null)
+                return false;
+            inlineReads.inc();
+            return true;
+        }
+        catch (Throwable t)
+        {
+            noSpamLogger.warn("CQL inline-read check failed; using the NTR pool", t);
+            return false;
+        }
+    }
+
+    /**
+     * The routable target of {@code request}: a prepared single-partition write (if {@code writes}) or read (if
+     * {@code reads}) passing every gate, with its decoded partition key; null otherwise. May throw (e.g. the
+     * OptionsWithNames named-value assertion) — callers on the netty loop must catch.
+     */
+    private static Target resolve(Message.Request request, boolean writes, boolean reads, boolean inline)
+    {
+        if (!(request instanceof ExecuteMessage))
+            return null;
+
+        // Custom query handlers run arbitrary code in getPrepared/execute; only route the built-in one.
+        if (!(ClientState.getCQLQueryHandler() instanceof QueryProcessor))
+            return null;
+
+        ExecuteMessage exec = (ExecuteMessage) request;
+
+        // Policy-neutral lookup: a normal getPrepared could trigger a system-table write (eviction) on
+        // the loop. A miss means unprepared/evicted -> normal path re-prepares.
+        QueryHandler.Prepared prepared = QueryProcessor.getPreparedNoTouch(exec.statementId);
+        if (prepared == null)
+            return null;
+
+        CQLStatement stmt = prepared.statement;
+        boolean isWrite = writes && stmt instanceof ModificationStatement;
+        boolean isRead = reads && stmt instanceof SelectStatement;
+        if (!isWrite && !isRead)
+            return null;
+
+        // The metadata-snapshot-invariant part of the predicate is memoized per statement; only the
+        // runtime-mutable gates and the per-key work below are re-evaluated each request.
+        Plan plan = PLANS.get(stmt, CqlShardRouter::computePlan);
+        if (!plan.routable)
+            return null;
+
+        // Runtime-mutable, so NOT memoized. Denylist gates are JMX-settable; a miss does a synchronous
+        // distributed read, which must not run on a shard thread or event loop.
+        if (DatabaseDescriptor.getPartitionDenylistEnabled()
+            && (isWrite ? DatabaseDescriptor.getDenylistWritesEnabled() : DatabaseDescriptor.getDenylistReadsEnabled()))
+            return null;
+        // Replication is set by ALTER KEYSPACE, which has NO prepared-statement invalidation, so re-read the
+        // strategy every request. getReplicationStrategy() reads it off the live keyspace metadata (the
+        // Keyspace object is stable), so the cached reference still sees the change.
+        if (isWrite)
+        {
+            // maybeTryAdditionalReplicas can park the shard.
+            if (plan.keyspace.getReplicationStrategy().hasTransientReplicas())
+                return null;
+        }
+        else
+        {
+            // The read path is synchronous: the executing thread blocks until every contacted replica answers.
+            // Allow only reads this node can serve alone.
+            ConsistencyLevel cl = exec.options.getConsistency();
+            if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
+                return null;
+            // Ingress routing runs the whole read on a shard thread, which the snitch could send to another node.
+            // Inline reads are pinned to the local replica instead (AbstractReadExecutor.getReadExecutor).
+            if (!inline && plan.keyspace.getReplicationStrategy().getReplicationFactor().allReplicas != 1)
+                return null;
+        }
+
+        List<ByteBuffer> values = exec.options.getValues();
+        int idx = plan.pkIndex;
+        if (idx < 0 || idx >= values.size())
+            return null;
+        ByteBuffer keyBytes = values.get(idx);
+        if (keyBytes == null || keyBytes == ByteBufferUtil.UNSET_BYTE_BUFFER)
+            return null;
+
+        DecoratedKey key = plan.metadata.partitioner.decorateKey(keyBytes);
+        if (isRead && inline && !isLocalFullReplica(plan.keyspace, key))
+            return null;
+        return new Target(plan, key, isRead);
+    }
+
+    private static boolean isLocalFullReplica(Keyspace keyspace, DecoratedKey key)
+    {
+        Replica self = ClusterMetadata.current().placements.get(keyspace.getMetadata().params.replication)
+                                      .reads.forToken(key.getToken()).get().selfIfPresent();
+        return self != null && self.isFull();
+    }
+
+    /**
      * The invariant portion of the predicate — the checks that depend only on the statement's frozen
      * {@link TableMetadata} snapshot and fixed CQL shape. Computed once per statement and memoized in
      * {@link #PLANS}. Coordinate-time hazards are excluded here because coordinate runs on the shard thread
@@ -184,7 +286,13 @@ public final class CqlShardRouter
      * inline). The resolved {@link Keyspace} is captured so the per-request transient-replica check skips the
      * keyspace lookup. Runs inside {@code routeShard}'s try/catch; Caffeine does not cache a thrown exception.
      */
-    private static Plan computePlan(ModificationStatement stmt)
+    private static Plan computePlan(CQLStatement stmt)
+    {
+        return stmt instanceof SelectStatement ? computeReadPlan((SelectStatement) stmt)
+                                               : computeWritePlan((ModificationStatement) stmt);
+    }
+
+    private static Plan computeWritePlan(ModificationStatement stmt)
     {
         if (stmt.hasConditions())                           // LWT -> paxos path, not the routed write path
             return Plan.NOT_ROUTABLE;
@@ -210,10 +318,50 @@ public final class CqlShardRouter
         return new Plan(pkIndexes[0], metadata, keyspace);
     }
 
+    /**
+     * As {@link #computeWritePlan}, for reads: a single partition named by one bound single-column key, read
+     * without range, IN, token, index or filtering restrictions (each can touch more than the one partition the
+     * shard owns, or run arbitrary index work on the shard thread).
+     */
+    private static Plan computeReadPlan(SelectStatement stmt)
+    {
+        short[] pkIndexes = stmt.getPartitionKeyBindVariableIndexes();
+        if (pkIndexes == null || pkIndexes.length != 1)
+            return Plan.NOT_ROUTABLE;
+
+        TableMetadata metadata = stmt.table;
+        StatementRestrictions restrictions = stmt.getRestrictions();
+        if (restrictions.isKeyRange() || restrictions.keyIsInRelation() || restrictions.isPartitionKeyRestrictionsOnToken()
+            || restrictions.usesSecondaryIndexing() || restrictions.needFiltering(metadata))
+            return Plan.NOT_ROUTABLE;
+        if (metadata.isVirtual() || SchemaConstants.isLocalSystemKeyspace(metadata.keyspace))
+            return Plan.NOT_ROUTABLE;
+
+        Keyspace keyspace = Schema.instance.getKeyspaceInstance(metadata.keyspace);
+        if (keyspace == null)
+            return Plan.NOT_ROUTABLE;
+
+        return new Plan(pkIndexes[0], metadata, keyspace);
+    }
+
     private static OptionalInt fallback()
     {
         fallbacks.inc();
         return OptionalInt.empty();
+    }
+
+    private static final class Target
+    {
+        final Plan plan;
+        final DecoratedKey key;
+        final boolean isRead;
+
+        Target(Plan plan, DecoratedKey key, boolean isRead)
+        {
+            this.plan = plan;
+            this.key = key;
+            this.isRead = isRead;
+        }
     }
 
     /**

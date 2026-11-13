@@ -43,6 +43,7 @@ import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.net.FrameEncoder;
 import org.apache.cassandra.service.ClientWarn;
 import org.apache.cassandra.service.QueryState;
+import org.apache.cassandra.service.reads.ShardReads;
 import org.apache.cassandra.service.reads.thresholds.CoordinatorWarnings;
 import org.apache.cassandra.service.writes.thresholds.CoordinatorWriteWarnings;
 import org.apache.cassandra.transport.ClientResourceLimits.Overload;
@@ -141,6 +142,16 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
 
         // Importantly, the authExecutor will handle the AUTHENTICATE message which may be CPU intensive.
         LocalAwareExecutorPlus executor = isAuthQuery ? authExecutor : requestExecutor;
+
+        // Inline reads: a read this node can serve alone runs to completion here on the event loop, crossing no
+        // threads. processRequest turns any failure into an error response, so nothing escapes onto the loop.
+        // Flag-off, INLINE_READS is false and this is skipped.
+        if (CqlShardRouter.INLINE_READS && !isAuthQuery && CqlShardRouter.isInlineRead(request))
+        {
+            ShardReads.runInline(new RequestProcessor(channel, request, forFlusher, backpressure));
+            ClientMetrics.instance.markRequestDispatched();
+            return;
+        }
 
         // CQL ingress routing: run a routable prepared single-partition write's coordinate on its owning
         // shard, deleting the loop->NTR handoff (its local apply then runs inline on the owner). Flag-off,

@@ -31,6 +31,9 @@ import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.schema.SchemaConstants;
 import org.apache.cassandra.schema.TableMetadata;
+import org.apache.cassandra.transport.CqlShardRouter;
+
+import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING_MAX_QUEUE;
@@ -68,10 +71,54 @@ public final class ShardReads
     /** Local reads left on {@code Stage.READ}: not a routable single-partition read, or a drain-window race. */
     private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("ShardLocalReadFallbacks"));
 
+    /** Local reads run inline because the coordinator was already on the owning shard (ingress read routing). */
+    private static final Counter ownerInline = Metrics.counter(FACTORY.createMetricName("ShardLocalReadOwnerInline"));
+
+    /** Inline reads whose plan could not be narrowed to the local replica, so the event loop may wait on the
+     *  network. The read predicate makes this impossible; it must stay 0. */
+    private static final Counter inlineNotLocal = Metrics.counter(FACTORY.createMetricName("CqlInlineReadNotLocal"));
+
+    /** Set while an inline read (see {@link #runInline}) runs on this thread. */
+    private static final FastThreadLocal<Boolean> INLINE = new FastThreadLocal<Boolean>()
+    {
+        @Override
+        protected Boolean initialValue()
+        {
+            return false;
+        }
+    };
+
     private ShardReads() {}
+
+    /** Run {@code request} here, marking the thread so its local read also runs here ({@link #runOnOwner}). */
+    public static void runInline(Runnable request)
+    {
+        INLINE.set(true);
+        try
+        {
+            request.run();
+        }
+        finally
+        {
+            INLINE.set(false);
+        }
+    }
+
+    /** @return true while this thread runs an inline read ({@link #runInline}). */
+    public static boolean isInline()
+    {
+        return CqlShardRouter.INLINE_READS && INLINE.get();
+    }
+
+    public static void markInlineNotLocal()
+    {
+        inlineNotLocal.inc();
+    }
 
     public static long routedCount() { return routed.getCount(); }
     public static long fallbackCount() { return fallbacks.getCount(); }
+    public static long ownerInlineCount() { return ownerInline.getCount(); }
+    public static long inlineNotLocalCount() { return inlineNotLocal.getCount(); }
 
     /**
      * Try to run {@code localRead} on the executor owning {@code command}'s shard.
@@ -128,6 +175,40 @@ public final class ShardReads
             return fallback();
         }
         routed.inc();
+        return true;
+    }
+
+    /**
+     * Run {@code localRead} inline if the calling thread is the shard executor that owns {@code command}'s
+     * partition — the case where ingress read routing already put the whole read on the owner. Handing it to
+     * {@code Stage.READ} instead could queue it and park the shard thread waiting for its own read.
+     *
+     * @return true if the read ran here; false if the caller must dispatch it. Never throws for routing reasons.
+     */
+    public static boolean runOnOwner(ReadCommand command, Runnable localRead)
+    {
+        // An inline read must not hand its local read to Stage.READ: it could queue there while the event loop
+        // that owns this request blocks waiting for it.
+        if (isInline())
+        {
+            localRead.run();
+            ownerInline.inc();
+            return true;
+        }
+        if (!CqlShardRouter.READS_ENABLED || !ShardExecutors.isShardThread())
+            return false;
+        if (!(command instanceof SinglePartitionReadCommand))
+            return false;
+        SinglePartitionReadCommand read = (SinglePartitionReadCommand) command;
+        if (read.indexQueryPlan() != null)
+            return false;
+
+        OptionalInt shard = MutationShardRouting.shardForKey(read.metadata(), read.partitionKey());
+        if (shard.isEmpty() || !ShardExecutors.currentThreadIsOwnerOf(shard.getAsInt()))
+            return false;
+
+        localRead.run();
+        ownerInline.inc();
         return true;
     }
 
