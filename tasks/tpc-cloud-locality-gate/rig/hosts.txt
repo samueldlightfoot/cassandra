@@ -1,0 +1,2 @@
+tpc-cass public=2.29.137.175 private=10.0.0.3 ready
+tpc-loadgen public=65.109.7.100 private=10.0.0.2 ready

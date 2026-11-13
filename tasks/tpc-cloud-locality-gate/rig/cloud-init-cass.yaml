@@ -1,0 +1,13 @@
+#cloud-config
+package_update: true
+packages: [openjdk-17-jdk-headless, sysstat, numactl, gcc, jq, rsync, python3]
+write_files:
+  - path: /etc/sysctl.d/99-benchmark-rig.conf
+    content: |
+      kernel.perf_event_paranoid = 1
+      kernel.kptr_restrict = 0
+      vm.max_map_count = 1048575
+runcmd:
+  - [ bash, -lc, "sysctl --system" ]
+  - [ bash, -lc, "apt-get install -y linux-tools-$(uname -r) linux-tools-common || true" ]
+  - [ bash, -lc, "echo ready > /root/READY" ]

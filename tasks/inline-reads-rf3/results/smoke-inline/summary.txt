@@ -1,0 +1,18 @@
+== smoke-inline CL=LOCAL_ONE K=100000 FLUSH=false (P=6250 x 16 threads, 8 conns, 1 procs) 2026-11-09T17:14:44Z
+tpc-c1: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c2: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c3: cpuset=4-7
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+'replication_factor': '3'
+tpc-c1 fill: partitions~99996
+ sstables=0 memtable_bytes=19052486
+tpc-c2 fill: partitions~99999
+ sstables=0 memtable_bytes=19050943
+tpc-c3 fill: partitions~99999
+ sstables=0 memtable_bytes=19051087
+offered=50000   delivered=47150   errors=0        ms: n=321001 p50=0.37 p99=0.73 p999=2.77 max=5.7 worst_sec_p99=0.8
+    jvm_cpu: us_per_read=171.9 cluster_cores=3.00 ctxsw_per_read=8.89   loadgen: avg=30% max_core=42%
+    counters_before: tpc-c1[CqlInlineReads=75829 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=75829 ] tpc-c2[CqlInlineReads=77701 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=77701 ] tpc-c3[CqlInlineReads=53849 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=53849 ] 
+    counters_after:  tpc-c1[CqlInlineReads=234632 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=234632 ] tpc-c2[CqlInlineReads=242172 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=242172 ] tpc-c3[CqlInlineReads=202076 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=202076 ] 

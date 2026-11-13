@@ -1,0 +1,125 @@
+tpc-c1 up pid=34202 cpus=1-3
+tpc-c2 up pid=33557 cpus=1-3
+tpc-c3 up pid=32616 cpus=1-3
+rps enp7s0=ffffffff
+== c2-off-r1 CL=LOCAL_ONE K=500000 FLUSH=true (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-11T10:58:37Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+'replication_factor': '3'
+tpc-c1 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c2 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c3 fill: partitions=498087 sstables_memtable_bytes=0 0
+offered=125000  errors=0        ms: n=5196221 rate=125001 p50=1.13 p99=119.14 p999=187.79 max=456.4 worst_sec_p99=351.9
+    jvm_cpu: us_per_read=69.8 cluster_cores=8.72 ctxsw_per_read=1.24   loadgen: avg=38% max_core=61%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=175000  errors=0        ms: n=7294484 rate=175406 p50=1.71 p99=15.93 p999=45.58 max=193.7 worst_sec_p99=48.4
+    jvm_cpu: us_per_read=51.0 cluster_cores=8.94 ctxsw_per_read=0.70   loadgen: avg=40% max_core=64%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=225000  errors=0        ms: n=9392572 rate=226211 p50=4.25 p99=29.66 p999=59.47 max=212.8 worst_sec_p99=62.0
+    jvm_cpu: us_per_read=39.7 cluster_cores=8.98 ctxsw_per_read=0.47   loadgen: avg=35% max_core=56%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=300000  errors=839980   ms: n=10436671 rate=253675 p50=5769.64 p99=11976.89 p999=12685.13 max=13515.9 worst_sec_p99=12797.9
+    jvm_cpu: us_per_read=35.4 cluster_cores=8.98 ctxsw_per_read=0.64   loadgen: avg=50% max_core=57%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+tpc-c1 up pid=39429 cpus=1-3
+tpc-c2 up pid=38855 cpus=1-3
+tpc-c3 up pid=37742 cpus=1-3
+rps enp7s0=ffffffff
+== c2-inline-r1 CL=LOCAL_ONE K=500000 FLUSH=true (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-11T11:08:53Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+'replication_factor': '3'
+tpc-c1 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c2 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c3 fill: partitions=498087 sstables_memtable_bytes=0 0
+offered=125000  errors=0        ms: n=5191955 rate=124999 p50=0.84 p99=1.88 p999=3.75 max=186.7 worst_sec_p99=3.5
+    jvm_cpu: us_per_read=59.6 cluster_cores=7.45 ctxsw_per_read=0.53   loadgen: avg=40% max_core=62%
+    counters_before: tpc-c1[CqlInlineReads=847157 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=847157 ] tpc-c2[CqlInlineReads=784806 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=784806 ] tpc-c3[CqlInlineReads=768369 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=768369 ] 
+    counters_after:  tpc-c1[CqlInlineReads=2704020 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2704020 ] tpc-c2[CqlInlineReads=2615291 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2615291 ] tpc-c3[CqlInlineReads=2645898 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2645898 ] 
+offered=175000  errors=0        ms: n=7299380 rate=175409 p50=1.04 p99=2.53 p999=4.10 max=28.0 worst_sec_p99=3.7
+    jvm_cpu: us_per_read=49.3 cluster_cores=8.64 ctxsw_per_read=0.29   loadgen: avg=43% max_core=66%
+    counters_before: tpc-c1[CqlInlineReads=3807374 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3807374 ] tpc-c2[CqlInlineReads=3749818 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3749818 ] tpc-c3[CqlInlineReads=3774347 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3774347 ] 
+    counters_after:  tpc-c1[CqlInlineReads=6266487 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6266487 ] tpc-c2[CqlInlineReads=6405727 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6405727 ] tpc-c3[CqlInlineReads=6470293 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6470293 ] 
+offered=225000  errors=0        ms: n=9406806 rate=226218 p50=1.54 p99=4.20 p999=6.56 max=14.5 worst_sec_p99=5.0
+    jvm_cpu: us_per_read=39.5 cluster_cores=8.93 ctxsw_per_read=0.14   loadgen: avg=40% max_core=64%
+    counters_before: tpc-c1[CqlInlineReads=7661953 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7661953 ] tpc-c2[CqlInlineReads=7873154 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7873154 ] tpc-c3[CqlInlineReads=7947856 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7947856 ] 
+    counters_after:  tpc-c1[CqlInlineReads=10940269 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=10940269 ] tpc-c2[CqlInlineReads=11256376 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=11256376 ] tpc-c3[CqlInlineReads=11360710 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=11360710 ] 
+offered=300000  errors=0        ms: n=12483116 rate=300192 p50=11.08 p99=159.00 p999=336.13 max=542.4 worst_sec_p99=439.2
+    jvm_cpu: us_per_read=29.9 cluster_cores=8.98 ctxsw_per_read=0.12   loadgen: avg=33% max_core=41%
+    counters_before: tpc-c1[CqlInlineReads=12810854 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=12810854 ] tpc-c2[CqlInlineReads=13191681 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=13191681 ] tpc-c3[CqlInlineReads=13314302 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=13314302 ] 
+    counters_after:  tpc-c1[CqlInlineReads=17165481 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17165481 ] tpc-c2[CqlInlineReads=17676558 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17676558 ] tpc-c3[CqlInlineReads=17847937 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17847937 ] 
+tpc-c1 up pid=44596 cpus=1-3
+tpc-c2 up pid=43977 cpus=1-3
+tpc-c3 up pid=42738 cpus=1-3
+rps enp7s0=ffffffff
+== c2-inline-r2 CL=LOCAL_ONE K=500000 FLUSH=true (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-11T11:18:31Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+'replication_factor': '3'
+tpc-c1 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c2 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c3 fill: partitions=498087 sstables_memtable_bytes=0 0
+offered=125000  errors=0        ms: n=5195937 rate=124999 p50=0.85 p99=1.93 p999=4.32 max=69.8 worst_sec_p99=18.6
+    jvm_cpu: us_per_read=59.7 cluster_cores=7.47 ctxsw_per_read=0.53   loadgen: avg=41% max_core=63%
+    counters_before: tpc-c1[CqlInlineReads=853770 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=853770 ] tpc-c2[CqlInlineReads=804145 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=804145 ] tpc-c3[CqlInlineReads=742073 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=742073 ] 
+    counters_after:  tpc-c1[CqlInlineReads=2708806 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2708806 ] tpc-c2[CqlInlineReads=2644421 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2644421 ] tpc-c3[CqlInlineReads=2611518 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=2611518 ] 
+offered=175000  errors=0        ms: n=7289959 rate=175417 p50=1.08 p99=2.76 p999=4.40 max=14.2 worst_sec_p99=3.9
+    jvm_cpu: us_per_read=49.3 cluster_cores=8.66 ctxsw_per_read=0.30   loadgen: avg=43% max_core=64%
+    counters_before: tpc-c1[CqlInlineReads=3846813 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3846813 ] tpc-c2[CqlInlineReads=3747733 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3747733 ] tpc-c3[CqlInlineReads=3736449 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=3736449 ] 
+    counters_after:  tpc-c1[CqlInlineReads=6454328 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6454328 ] tpc-c2[CqlInlineReads=6317710 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6317710 ] tpc-c3[CqlInlineReads=6368989 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=6368989 ] 
+offered=225000  errors=0        ms: n=9398409 rate=226222 p50=1.55 p99=4.39 p999=7.76 max=39.8 worst_sec_p99=9.6
+    jvm_cpu: us_per_read=39.4 cluster_cores=8.92 ctxsw_per_read=0.14   loadgen: avg=40% max_core=63%
+    counters_before: tpc-c1[CqlInlineReads=7903099 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7903099 ] tpc-c2[CqlInlineReads=7751619 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7751619 ] tpc-c3[CqlInlineReads=7827623 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=7827623 ] 
+    counters_after:  tpc-c1[CqlInlineReads=11281242 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=11281242 ] tpc-c2[CqlInlineReads=11057996 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=11057996 ] tpc-c3[CqlInlineReads=11217054 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=11217054 ] 
+offered=300000  errors=0        ms: n=12482374 rate=300199 p50=9.73 p99=176.22 p999=332.17 max=559.4 worst_sec_p99=422.8
+    jvm_cpu: us_per_read=29.9 cluster_cores=8.99 ctxsw_per_read=0.12   loadgen: avg=33% max_core=42%
+    counters_before: tpc-c1[CqlInlineReads=13191788 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=13191788 ] tpc-c2[CqlInlineReads=12963604 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=12963604 ] tpc-c3[CqlInlineReads=13159057 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=13159057 ] 
+    counters_after:  tpc-c1[CqlInlineReads=17645846 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17645846 ] tpc-c2[CqlInlineReads=17366724 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17366724 ] tpc-c3[CqlInlineReads=17669466 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=17669466 ] 
+tpc-c1 up pid=49702 cpus=1-3
+tpc-c2 up pid=48926 cpus=1-3
+tpc-c3 up pid=47696 cpus=1-3
+rps enp7s0=ffffffff
+== c2-off-r2 CL=LOCAL_ONE K=500000 FLUSH=true (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-11T11:28:08Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+'replication_factor': '3'
+tpc-c1 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c2 fill: partitions=498087 sstables_memtable_bytes=0 0
+tpc-c3 fill: partitions=498087 sstables_memtable_bytes=0 0
+offered=125000  errors=0        ms: n=5195320 rate=125000 p50=1.10 p99=120.74 p999=209.07 max=1000.8 worst_sec_p99=286.5
+    jvm_cpu: us_per_read=69.7 cluster_cores=8.71 ctxsw_per_read=1.24   loadgen: avg=38% max_core=61%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=175000  errors=0        ms: n=7284667 rate=175408 p50=1.55 p99=6.86 p999=18.65 max=112.9 worst_sec_p99=33.5
+    jvm_cpu: us_per_read=51.1 cluster_cores=8.96 ctxsw_per_read=0.76   loadgen: avg=40% max_core=65%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=225000  errors=0        ms: n=9407187 rate=226218 p50=331.04 p99=756.98 p999=1054.46 max=1782.3 worst_sec_p99=1128.5
+    jvm_cpu: us_per_read=39.7 cluster_cores=8.99 ctxsw_per_read=0.72   loadgen: avg=37% max_core=47%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=300000  errors=863137   ms: n=10409315 rate=252748 p50=5869.42 p99=12270.94 p999=12984.48 max=13465.6 worst_sec_p99=13129.4
+    jvm_cpu: us_per_read=35.5 cluster_cores=8.98 ctxsw_per_read=0.63   loadgen: avg=50% max_core=58%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+AB DONE 11:37:12

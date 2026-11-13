@@ -1,0 +1,4 @@
+tpc-c1 public=65.109.7.100 private=10.0.0.3 ready
+tpc-c2 public=89.167.71.178 private=10.0.0.4 ready
+tpc-c3 public=2.29.137.175 private=10.0.0.5 ready
+tpc-loadgen public=89.167.47.166 private=10.0.0.2 ready

@@ -1,0 +1,6 @@
+#cloud-config
+package_update: true
+packages: [openjdk-17-jre-headless, sysstat, rsync, python3-venv]
+runcmd:
+  - [ bash, -lc, "python3 -m venv /root/venv && /root/venv/bin/pip install -q duckdb" ]
+  - [ bash, -lc, "echo ready > /root/READY" ]

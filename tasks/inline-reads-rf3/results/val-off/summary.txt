@@ -1,0 +1,11 @@
+== val-off CL=LOCAL_ONE K=500000 FLUSH=false (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-10T10:05:23Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c1 fill: partitions~ sstables= memtable_bytes=
+tpc-c2 fill: partitions~ sstables= memtable_bytes=
+tpc-c3 fill: partitions~ sstables= memtable_bytes=
+ABORT: client completed 0/s at offered 100000 — load run failed

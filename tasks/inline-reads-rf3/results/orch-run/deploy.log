@@ -1,0 +1,9 @@
+deploy.sh: line 20: md5: command not found
+tpc-c1: cassandra jar checksum mismatch
+1
+tpc-c1 configured
+1
+tpc-c2 configured
+1
+tpc-c3 configured
+deployed: seed=10.0.0.4 loadgen=89.167.47.166

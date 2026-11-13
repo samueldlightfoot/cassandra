@@ -230,3 +230,54 @@ group under a live registry the way the running node does).
 - Rule: to launch a loadgen run over ssh that outlives the session, BACKGROUND THE SSH ITSELF on the rig
   (`$SSHLG "cass-stress … --duration Ns > log 2>&1" &`); never `setsid bash -c '…nested $VAR…'` — the
   nested quoting garbled `$RATE`→empty and reproduced a fake "delivered=0" anomaly.
+
+## Never `git checkout -- <path>` in a repo holding someone's uncommitted patch (2026-11-08)
+- Mistake: to drop one experimental edit in `~/repos/cassandra-easy-stress`, ran `git checkout -- src`, which also
+  wiped the uncommitted `--no-ramp` patch on the same file. Had to re-apply from memory.
+- Rule: revert a single experimental change by reversing that edit (or `git stash` the good state / commit to a
+  local WIP branch first). Before any path-wide checkout/restore, `git diff --stat` and confirm everything listed
+  is meant to go.
+
+## Don't edit a shell script while it is running (2026-11-08)
+- Mistake: patched `sweep.sh` (python rewrite in place) while a background sweep was executing it. Bash reads
+  scripts incrementally, so the running sweep picked up half-new logic mid-run.
+- Rule: copy the script to a run-specific file before launching (`cp sweep.sh /tmp/run.sh && bash /tmp/run.sh`),
+  or wait for the run to finish before editing.
+
+## Every harness step must fail loudly when the load didn't run (2026-11-08)
+- Mistake: a stale parquet FILE made `mkdir -p <dir> && stress …` skip the stress run at every step; the sweep
+  printed delivered=0 and stale error counts from old logs and exited 0.
+- Rule: each step deletes its own previous outputs first and asserts delivered ≥ ~50% of offered, aborting
+  otherwise. Silence or zeros are not results.
+
+## Validate the measurement before the measured (2026-11-08)
+- Four harness defects surfaced in one baseline (stress ramp 0.27×, client warm-up p99, `perf -p` +25% CPU,
+  stale-output skip). Each looked like a Cassandra property at first glance.
+- Rule: for any new rig/harness, before the first real sweep: (1) client count == server count, (2) per-second
+  latency series shows no start-up artifact, (3) CPU with vs without each observer (perf, profilers) is within
+  noise, (4) a deliberately failed step aborts.
+
+## A teardown check must prove success, not infer it from silence (2026-11-08)
+- Mistake: auto-teardown ran `hcloud server delete …; echo "servers left: $(hcloud server list | wc -l)"`. The Mac
+  had lost DNS: every call failed, `wc -l` of empty output printed 0, and two servers kept billing until the next
+  manual check.
+- Rule: teardown retries each delete until it succeeds, then requires a list call that EXITS 0 and shows no
+  servers; on any API error it keeps retrying (or alerts), never reports done. Same for any "nothing left" check:
+  an error is not an empty result.
+
+## Treat measured topology as data that can be noisy (2026-11-08)
+- A c2c run returned overlapping "groups" (6-21 and 6-18) because one vCPU's row had outliers. Using it would
+  have pinned shards to a nonsense layout.
+- Rule: groups from blocks.py must be disjoint and cover every vCPU; otherwise re-run c2c. Run it twice on every
+  new instance and require identical groups.
+
+## Don't name shell variables after bash specials (2026-11-08)
+- `GROUPS=$3` silently did nothing (bash reserves GROUPS) and cut the rest of the line, leaving ORDER unset; the
+  A/B exited at once. Also `declare -A` fails on macOS bash 3.2.
+- Rule: prefix script variables (CPU_GROUPS), and run `bash -n` plus a dry first step before a long launch.
+
+## Ingress-routing experiments must match the workload's real CL/RF (2026-11-08)
+- The stress tool's default keyspace is RF=3; RF=1-only read routing would have routed nothing and looked like
+  "no effect". Caught by reading the stress defaults before launch, then proven by per-step routing counters.
+- Rule: every arm logs the counters of the path it claims to exercise, and the run aborts or flags when they
+  don't move.

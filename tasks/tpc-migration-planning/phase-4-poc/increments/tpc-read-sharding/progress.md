@@ -378,3 +378,9 @@ Ready-to-paste starting prompt:
 > cass CPU ~90–100% under pure reads before trusting any tail number. Then run read_ab.sh (read-on vs
 > read-off, same jar, interleaved) at ~0.85× the confirmed knee and merge the *-reads.txt HDR files.
 > DELETE the loadgen when done (bills hourly).
+
+---
+## 2026-11-08 — SUPERSEDED
+The "PHASE HANDOFF → Phase 3" above predates the A/B and is stale. The bare-metal rig is decommissioned. Work
+continues in `tasks/tpc-cloud-locality-gate/` (multi-L3 Hetzner Cloud gate: pinned shards, memtable-resident
+reads, cross-chiplet fill counters).

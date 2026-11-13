@@ -1,0 +1,10 @@
+2026-11-11T10:02:40Z watchdog armed: teardown at +14400s
+2026-11-11T10:02:40Z provision
+tpc-c1 public=2.29.137.175 private=10.0.0.4 ready
+tpc-c2 public=2.29.172.8 private=10.0.0.5 ready
+tpc-c3 public=89.167.71.178 private=10.0.0.3 ready
+tpc-loadgen public=89.167.47.166 private=10.0.0.2 ready
+2026-11-11T10:07:11Z deploy
+2026-11-11T10:07:13Z teardown (deploy failed)
+2026-11-11T10:08:20Z TEARDOWN VERIFIED 10:08:20: no rig servers, no rig network
+2026-11-11T10:08:20Z MASTER DONE: deploy failed

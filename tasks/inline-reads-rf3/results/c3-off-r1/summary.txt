@@ -1,0 +1,8 @@
+== c3-off-r1 CL=QUORUM K=500000 FLUSH=false (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-10T10:43:39Z
+tpc-c1: 
+tpc-c2: 
+tpc-c3: 
+tpc-c1 fill: partitions~ sstables= memtable_bytes=
+tpc-c2 fill: partitions~ sstables= memtable_bytes=
+tpc-c3 fill: partitions~ sstables= memtable_bytes=
+ABORT: client completed 0/s at offered 60000 — load run failed

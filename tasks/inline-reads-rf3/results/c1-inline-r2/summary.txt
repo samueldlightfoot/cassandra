@@ -1,0 +1,15 @@
+== c1-inline-r2 CL=LOCAL_ONE K=500000 FLUSH=false (P=31250 x 16 threads, 8 conns, 3 procs) 2026-11-10T10:41:31Z
+tpc-c1: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c2: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+tpc-c3: cpuset=1-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=true
+'replication_factor': '3'
+tpc-c1 fill: partitions~400604
+ sstables=0 memtable_bytes=76329618
+tpc-c2 fill: partitions~373346
+ sstables=0 memtable_bytes=71120532
+tpc-c3 fill: partitions~311104
+ sstables=0 memtable_bytes=59272803
+ABORT: client completed 0/s at offered 125000 — load run failed

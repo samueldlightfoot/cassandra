@@ -118,6 +118,20 @@ pass (PROCEED-WITH-CHANGES). Detail in `../phase-4-poc/increments/i5-inbound-sha
 
 ---
 
+### Re-targeted order (2026-11-08) — supersedes the read-side order above
+Evidence and rationale: design-target.md §11 (DECISION D8). Write-side increments (I1, I4, I5) are unchanged pending
+the cloud-gate Phase 7 write-under-load result.
+
+| # | Increment | Why now | Gate (pre-register before code) |
+|---|---|---|---|
+| R1 | **I3 read chain** — async coordinator for reads (ReadCallback promise, digest compose, materialization), steps 0–3 as specified in §6 for the read half | Removes the parked coordinator thread; prerequisite for suspending instead of blocking | Flag-off byte-identical; RF=3 dtests at ONE/QUORUM/ALL; CPU/read and p99 ≤ SEDA at 50/80/95% of a CPU-confined knee |
+| R2 | **Suspendable local read** — a local read that hits a chunk-cache miss (or any blocking point) suspends into a continuation (small I/O pool now; io_uring ring later) instead of blocking the thread | Makes arrival-thread execution safe for disk-backed data | Miss-storm cell: no event-loop stall > N ms; hit-path cost unchanged |
+| R3 | **Run-to-completion on the arrival thread** — generalise `cql_inline_reads` from "RF=1, CL ONE, memtable" to "anything that has not suspended", using R1+R2 | The measured win (−16–29% CPU/read, −36–49% p99) made safe at RF=3 and on disk | Same matrix as the cloud-gate p6b run, plus RF=3 three-node and disk-backed cells |
+| R4 | *(conditional)* Data ownership on top: shard-owned data + connection ownership / shard-aware client | Only if it adds measurably to R3 | Must beat R3 alone; otherwise dropped |
+
+I2a (Variant A local-read routing) is retired: measured net regression (two handoffs). I2b's custom loop survives
+only as the continuation runner for R2 if needed.
+
 ## 2. I0 — shard runtime foundation
 
 | | |

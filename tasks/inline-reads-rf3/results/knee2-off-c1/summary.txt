@@ -1,0 +1,22 @@
+== knee2-off-c1 CL=LOCAL_ONE K=500000 FLUSH=false (P=31250 x 16 threads, 8 conns, 2 procs) 2026-11-09T17:32:33Z
+tpc-c1: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c2: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c3: cpuset=4-7
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+'replication_factor': '3'
+tpc-c1 fill: partitions~499999
+ sstables=0 memtable_bytes=95255609
+tpc-c2 fill: partitions~499999
+ sstables=0 memtable_bytes=95255609
+tpc-c3 fill: partitions~499999
+ sstables=0 memtable_bytes=95255609
+offered=200000  delivered=189828  errors=0        ms: n=8336021 p50=0.65 p99=4.15 p999=16.61 max=68.1 worst_sec_p99=21.5
+    jvm_cpu: us_per_read=56.5 cluster_cores=10.73 ctxsw_per_read=1.99   loadgen: avg=78% max_core=89%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+offered=300000  delivered=290788  errors=0        ms: n=12642933 p50=0.89 p99=12.79 p999=274.12 max=612.9 worst_sec_p99=436.4
+    jvm_cpu: us_per_read=40.6 cluster_cores=11.81 ctxsw_per_read=1.06   loadgen: avg=82% max_core=92%
+    counters_before: tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 
+    counters_after:  tpc-c1[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c2[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] tpc-c3[CqlInlineReads=0 CqlInlineReadNotLocal=0 ShardLocalReadOwnerInline=0 ] 

@@ -499,3 +499,45 @@ adopts it (per-shard commitlog, strict ownership, arm B candidate), records it a
 the explicit destination of a transitional form (I/O pool → continuations, global
 → per-shard admission/memory/cache, inbox hop → shard-aware protocol), or diverges
 with a measurement attached (Netty, maintenance pools) — never by accident.**
+
+---
+
+## 11. Re-targeting addendum (2026-11-08) — evidence from the cloud gate overrides §0's hop premise
+
+Added after the multi-L3 cloud measurements in `../../tpc-cloud-locality-gate/findings.md` (§VERDICT, §Phase 6
+`p6b`) and `../../seda-inline-read-fastpath/findings.md`. Sections 0–10 are left as reviewed; where they conflict
+with this addendum, this addendum wins.
+
+**What was measured** (Hetzner ccx53, AMD EPYC-Milan, measured L3 groups; memtable-resident point reads; RF=1):
+- **Data ownership earns nothing for reads.** Running the whole read on the shard that owns the partition's data
+  (pinned to that data's chiplet), versus SEDA with the same hop structure: +10–15% cross-chiplet fills, +4–8%
+  cycles, p99 +0.5–1 ms, identical at 19 / 95 / 380 MB, two rounds. Under load on 6 cores, single-threaded shard
+  executors collapse first (head-of-line blocking).
+- **Thread handoffs are the removable cost.** Running a read to completion on the netty event loop that decoded
+  it (no NTR/read-stage handoff), Cassandra confined to 6 vCPUs with NIC IRQs on another chiplet: CPU per read
+  −29/−20/−16% at ~37/60/70% of capacity, p99 −36/−49/−44%, saturated throughput +3–4%, p999 unchanged (GC).
+  The saving tracks thread wake-ups (Enberg et al. §V item 1; our note C2).
+- Writes under load (the paper's headline update win) are being measured separately (cloud-gate Phase 7).
+
+**Consequences for the target:**
+1. **§0's "every request retains exactly one in-node inbox hop" is no longer an acceptable end-state.** That hop
+   is the dominant measured cost. The destination is run-to-completion on the thread that receives the request.
+   Ways to get there, in order of preference: (a) execute on the arrival thread when the work does not block;
+   (b) connection ownership plus a shard-aware client (Scylla's model) if data ownership is later shown to pay.
+   The shard-aware client therefore moves from "out of scope" to "conditional on evidence".
+2. **The async read path is the foundation, not CEP-era.** It is what makes (a) safe: a read starts on the
+   arrival thread and, at the first operation that would block (remote replica, chunk-cache miss, auth miss),
+   suspends into a continuation instead of blocking the loop. The I3 read chain and the "chunk-level read
+   continuations" (§3 item 5, §10 row "small I/O pool", increments.md I2b CEP-era note) are promoted to the main
+   track.
+3. **Data ownership (shard-owned memtable data, pinned shard threads) becomes an experiment on top**, kept only if
+   it measurably adds to run-to-completion. It is no longer the premise of the read design. The write path keeps
+   its shard routing until the Phase 7 write measurements say otherwise (memtable lock contention removal is a
+   real mechanism; whether it pays under load is open).
+4. **Measurement rules carried forward** (cloud-gate findings §Measurement corrections): CPU from the JVM's
+   /proc utime+stime, never in-guest PMU counters or diluted mpstat windows; Cassandra CPU-confined so the
+   loadgen can saturate it; NIC IRQs on cores Cassandra does not use; L3 groups measured per instance.
+
+**DECISION D8 (2026-11-08):** target = asynchronous, run-to-completion request execution on the arrival thread,
+with suspension at blocking points; data ownership and client-side shard steering are optional layers that must
+each earn their place by measurement. Increment order: increments.md §"Re-targeted order (2026-11-08)".

@@ -1,0 +1,11 @@
+== knee3-off-c1 CL=LOCAL_ONE K=500000 FLUSH=false (P=31250 x 16 threads, 3 conns, 2 procs) 2026-11-09T17:38:23Z
+tpc-c1: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c2: cpuset=0-3
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c3: cpuset=4-7
+-Dcassandra.mutation.shard_routing=false -Dcassandra.tpc.cql_inline_reads=false
+tpc-c1 fill: partitions~ sstables= memtable_bytes=
+tpc-c2 fill: partitions~ sstables= memtable_bytes=
+tpc-c3 fill: partitions~ sstables= memtable_bytes=
+ABORT: only 0 coordinator reads in 3934s at offered 200000 — load run failed
