@@ -76,3 +76,14 @@ In-JVM `coordinator().execute` runs prepared.execute synchronously (test/distrib
 Unit (test/unit/.../service/reads/): ReadExecutorTest, DigestResolverTest, DataResolverTest, AbstractReadResponseTest; repair/: BlockingReadRepairTest, ReadRepairTest, AbstractReadRepairTest, DiagEventsBlockingReadRepairTest, ReadOnlyReadRepairTest; utils/concurrent/AsyncPromiseTest.
 In-JVM dtests: ReadRepairTest, ReadRepair{Point,Slice,Range,In,Collection,Unrestricted}QueriesTest, ReadRepairEmptyRangeTombstones*, ReadDigestConsistencyTest, ReadSpeculationTest (ByteBuddy :268), ReadFailureTest, ShortReadProtectionTest, PagingTest, SimpleReadWriteTest, TimeoutAbortTest, metrics/RequestTimeoutTest, metrics/CoordinatorReadLatencyMetricTest, thresholds/{TombstoneCountWarning,CoordinatorReadSizeWarning,LocalReadSizeWarning,ReplicaWarning}Test, CqlInlineReadTest, CqlIngressReadRoutingTest, ShardRoutedLocalReadTest, NonBlockingWriteDispatchTest (native-driver template).
 Gaps (native driver, 3 nodes, RF=3, ONE/QUORUM/ALL): correctness (prepared+simple, unpaged/single-page/multi-page/LIMIT/unpaged IN); digest mismatch → blocking RR (+ SRP with limit+tombstones); speculation (ALWAYS, fixed ms + dropped replica; repair-read speculation B3); timeout (drop READ_REQ → ReadTimeout within deadline+slack, metrics, Dispatcher.isDone after); silent local-leg drop (ByteBuddy delay); failure (tombstone abort → READ_FAILURE; warnings delivered); repeated tracing; latency metrics move once per read; excluded shapes still correct flag-on.
+
+## 6. Build notes (2026-11-13)
+- **Async path coverage:** unpaged single-partition and unpaged IN (Group) reads, and single-partition paged reads
+  (SinglePartitionPager via AbstractQueryPager.fetchPageAsync). Paged IN (MultiPartitionPager), aggregation,
+  range/index, virtual tables, SERIAL, Accord tables: unchanged sync (default executeAsync wraps execute).
+  Driver default fetch size 5000 → `SELECT … WHERE k IN (…)` without LIMIT is a *paged* IN and stays sync.
+- **Inline-read predicate gap (not R1):** CqlShardRouter does not inline a point read that also restricts a
+  clustering column (`WHERE k = ? AND c = ?`), only `WHERE k = ?`. Observed in AsyncCoordinatorReadTest; cause not
+  yet traced (resolve returns null silently). Candidate broadening for the inline fast path.
+- **Snitch may skip the local replica at QUORUM** in in-JVM clusters: a QUORUM read from node 1 can contact
+  nodes 2+3 only, so "received" at timeout can be 0. Tests must not assume the local leg answered.

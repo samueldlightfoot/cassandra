@@ -1,6 +1,6 @@
 # Task plan — I3 read chain (R1): async coordinator for reads
 
-**DRAFT — not approved.** Inputs: findings.md (this folder); design-async-coordinator.md §0–§9; increments.md R1 row; design-target.md §11 D8.
+**APPROVED 2026-11-13** (decisions below). Inputs: findings.md (this folder); design-async-coordinator.md §0–§9; increments.md R1 row; design-target.md §11 D8.
 
 ## Goal
 Remove the parked coordinator (NTR) thread from single-partition reads: the read chain becomes futures completed by
@@ -20,20 +20,56 @@ replica responses / timers. Prerequisite for R2/R3 (suspend instead of block on 
 IN: single-partition SELECT (Group size 1, or unpaged multi-key), CL not SERIAL/LOCAL_SERIAL/NODE_LOCAL, not virtual / local-system, no index query plan, no aggregation/GROUP BY/topK, non-Accord table (`splitReadsIntoAccordAndNormal` returns no Accord reads), built-in QueryHandler.
 OUT (sync path, unchanged): SERIAL, range, paged IN (MultiPartitionPager), aggregation, filtering/RFP queries, Accord, custom QueryHandler.
 
-## Phases (each a separately committable unit; flag-off byte-identical checked at each)
+## Plan amendments from the independent critique (2026-11-13) — these OVERRIDE the step text below
+Order is now **0 → 1 → 3 → (2 optional)**.
+- A1 Verdict runs only on the consuming thread (NTR fast path, or the materialization task with the request's
+  warnings restored). The chain carries only `signaled` (true / deadline passed). No off-thread warnings API.
+  (IN(N) completes N callbacks on N response threads; a shared HashMap would race.)
+- A2 One helper `runOnRequestExecutor(ctx, task)`: requestExecutor.execute with the captured ExecutorLocals,
+  CoordinatorWarnings.restore before and captureAndClear after. Used by materialization AND every sync fallback.
+- A3 Every continuation body runs under the captured ExecutorLocals (tracing; responses carry no trace state).
+- A4 Deadline task: exception-safe (try → tryFailure in finally), runs the real verdict path on the consumer.
+  `SpeculatingReadExecutor.onReadTimeout`'s `assert speculated` must become a check (deadline can beat the
+  speculation timer under QUEUE start time). Unit test that ordering.
+- A5 Digest mismatch and retriable failures: hop to requestExecutor (A2) and run today's sync
+  startRepair/maybeSendAdditionalDataRequests/awaitReadRepair there. Step 2 (async repair) only if the gate
+  shows mismatch cost. Drops the Stage.READ flag branch at AbstractReadRepair:102.
+- A6 One deadline per command chain (absolute deadline is shared).
+- A7 Inline-read interplay: counter, not assert (a dropped past-deadline local leg legitimately takes the slow
+  path, which no longer parks the loop). Fast-path check after executeAsync(), before any timer allocation;
+  compose with map/flatMap only, so Dispatcher's done-future fast path still hits.
+- A8 Speculation timer keeps all three guards (AbstractReadExecutor:263-287) and fires immediately if the
+  threshold has passed; NeverSpeculating: no timer, increment at completion under the same guards.
+- A9 A/B arm (inline materialization) only when digest-match AND QueryEvents has no listeners AND locals
+  installed; else hop.
+- A10 Metrics: clock starts before getReadExecutor; sync throws become failed futures after marking; same
+  exception→metric mapping as readRegular.
+- A11 Predicate: statement checks shape + CL only; StorageProxy.readAsync returns the sync path for
+  SERIAL/Accord/denylist.
+- A12 Tests add: IN(N) with tombstone warnings flag-on; deadline-before-speculation; defensive-checks
+  property on; grep dtest logs for AssertionError / swallowed listener errors; trace ROW for digest mismatch.
+  The in-JVM executeAsync().get() switch bypasses Dispatcher, so native-driver dtests are the only
+  thread-local evidence.
+- Claim fix: flag-off is behaviourally identical, not byte-identical: Step 0 adds one volatile read per signal.
+- Accepted drift: verdict now runs when the consumer runs, after signal; a response landing in that gap can
+  still flip failure→success as today (same as the NTR wake window). Documented, not tested.
+- Rejected: replacing `condition` with an AsyncPromise (critique #7). The lazy promise re-checks the signal after
+  registering (race-tested 2000×) and costs flag-off one volatile read, not a CAS.
+
+## Phases (each a separately committable unit)
 
 ### Step 0 — ReadCallback promise + verdict (no flag; inert)
-- [ ] `ReadCallback` gains a lazily created promise completed where `condition.signalAll()` fires (`:242`, `:281`); blocking `awaitResults` unchanged for sync callers.
-- [ ] Extract the `awaitResults` body (`:144-213`) into `verdict(signaled, warningsState)`: pure except for writes to a passed-in warnings state (no thread-locals).
-- [ ] `CoordinatorWarnings`: API to take a reference to the current request's state without clearing it, so the chain can update the same map off-thread.
-- [ ] Unit tests: promise completes once on success / on failure quorum / on concurrent response+failure; verdict parity with awaitResults over the same inputs.
+- [x] `ReadCallback` gains a lazily created promise completed where `condition.signalAll()` fires (`:242`, `:281`); blocking `awaitResults` unchanged for sync callers.
+- [x] Extract the `awaitResults` body (`:144-213`) into `verdict(signaled, warningsState)`: pure except for writes to a passed-in warnings state (no thread-locals).
+- [x] `CoordinatorWarnings`: API to take a reference to the current request's state without clearing it, so the chain can update the same map off-thread.
+- [x] Unit tests: promise completes once on success / on failure quorum / on concurrent response+failure; verdict parity with awaitResults over the same inputs.
 
 ### Step 1 — async fetchRows for one command (flag-gated, not yet reachable from CQL)
-- [ ] `AbstractReadExecutor.awaitResponsesAsync()`: promise + deadline timer on `requestTime.timeoutScheduler()` (event loop; fall back to `scheduledFastTasks`), cancelled on completion. Deadline task is the timeout authority (covers DroppableRunnable silent drops).
-- [ ] Already-complete fast path: if the callback is done when queried (local mEI inline, RF=1/CL ONE), no promise and no timer (mirror AWRH.outcome `:179-190`).
-- [ ] Speculation (B1): SpeculatingReadExecutor → one-shot timer at `startedAt + sampleLatency`; on fire, if incomplete → existing send logic (`:336-371`, messaging only). NeverSpeculating → no timer: increment `speculativeInsufficientReplicas` at completion if completion came after the threshold (same semantics). `onReadTimeout` metric on the timeout branch.
-- [ ] `StorageProxy.fetchRowsAsync` (single command; unpaged multi-key = allOf in index order) + `readRegularAsync` keeping metric semantics: same exception→metric mapping as `:2970-2993`, latency spanning the same work as today (send → result ready, excluding close-time repair).
-- [ ] Unit tests (ReadExecutorTest style, fake messaging): timeout fires once; late response after timeout ignored; speculation fires/doesn't; no timer allocated on the fast path.
+- [x] `AbstractReadExecutor.awaitResponsesAsync()`: promise + deadline timer on `requestTime.timeoutScheduler()` (event loop; fall back to `scheduledFastTasks`), cancelled on completion. Deadline task is the timeout authority (covers DroppableRunnable silent drops).
+- [x] Already-complete fast path: if the callback is done when queried (local mEI inline, RF=1/CL ONE), no promise and no timer (mirror AWRH.outcome `:179-190`).
+- [x] Speculation (B1): SpeculatingReadExecutor → one-shot timer at `startedAt + sampleLatency`; on fire, if incomplete → existing send logic (`:336-371`, messaging only). NeverSpeculating → no timer: increment `speculativeInsufficientReplicas` at completion if completion came after the threshold (same semantics). `onReadTimeout` metric on the timeout branch.
+- [x] `StorageProxy.fetchRowsAsync` (single command; unpaged multi-key = allOf in index order) + `readRegularAsync` keeping metric semantics: same exception→metric mapping as `:2970-2993`, latency spanning the same work as today (send → result ready, excluding close-time repair).
+- [x] Unit tests (ReadExecutorTest style, fake messaging): timeout fires once; late response after timeout ignored; speculation fires/doesn't; no timer allocated on the fast path.
 
 ### Step 2 — digest mismatch chain
 - [ ] On mismatch: `startRepair` with the repair read's self leg via `Stage.READ.execute` when flag-on (`AbstractReadRepair:100-103`).
@@ -42,10 +78,10 @@ OUT (sync path, unchanged): SERIAL, range, paged IN (MultiPartitionPager), aggre
 - [ ] Retriable failures (RetryOnDifferentSystem / CoordinatorBehind): complete by re-running the sync `dispatchReadWithRetryOnDifferentSystem` on `requestExecutor` (rare; no async retry loop).
 
 ### Step 3 — CQL entry + materialization (flag on = feature live)
-- [ ] `SelectStatement.executeAsync` override: predicate → async; else `super`. Unpaged branch (`:427-430`) and SinglePartitionPager branch (`AbstractQueryPager.fetchPageAsync`, pager state updated on close exactly as `:647-648`).
+- [x] `SelectStatement.executeAsync` override: predicate → async; else `super`. Unpaged branch (`:427-430`) and SinglePartitionPager branch (`AbstractQueryPager.fetchPageAsync`, pager state updated on close exactly as `:647-648`).
 - [ ] Materialization: result future already done on the dispatch thread → materialize inline (no hop). Otherwise submit `processResults` + `ClientRequestSizeMetrics` to `requestExecutor` with the request's captured ExecutorLocals and warnings state (SEP submit would otherwise propagate the RR thread's replica locals). Close-time repair waits (B5/B6) and SRP (B7) run there — lawful, park-licensed.
-- [ ] Expose `requestExecutor` (Dispatcher package-private) via a narrow accessor.
-- [ ] Interaction with `cql_inline_reads`: inline-eligible reads complete synchronously → fast path; assert/counter if an inline read ever takes the hop.
+- [x] Expose `requestExecutor` (Dispatcher package-private) via a narrow accessor.
+- [x] Interaction with `cql_inline_reads`: inline-eligible reads complete synchronously → fast path; assert/counter if an inline read ever takes the hop.
 - [ ] dtests (below) green flag-on and flag-off; `ant check`; clean rebuild of test classes before push.
 
 ### Deferred (explicitly not R1)
