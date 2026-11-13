@@ -145,6 +145,23 @@ public class CoordinatorWarningsState<S>
     }
 
     /**
+     * This thread's state, made mutable now so a later {@link #captureAndClear} takes the same instance. Lets a
+     * completion on another thread update the request's state before the request thread hands it off.
+     *
+     * @return the state, or null if {@code init} was never called
+     */
+    public S share()
+    {
+        S state = threadLocal.get();
+        if (state == initSentinel)
+        {
+            state = stateFactory.get();
+            threadLocal.set(state);
+        }
+        return state;
+    }
+
+    /**
      * Re-establish state captured by {@link #captureAndClear} on the current thread, ahead of
      * {@link #processAndReset}. A null capture clears the thread.
      */

@@ -92,6 +92,13 @@ public class CoordinatorWarnings
         return STATE.captureAndClear();
     }
 
+    /** This thread's warnings, to {@link #restore} on a thread that completes the request before this thread
+     *  calls {@link #captureAndClear}. Only one thread may update them at a time. */
+    public static Object share()
+    {
+        return STATE.share();
+    }
+
     /** Re-establish warnings captured by {@link #captureAndClear} on the current thread, before {@link #done}. */
     @SuppressWarnings("unchecked")
     public static void restore(Object captured)

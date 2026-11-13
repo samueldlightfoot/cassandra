@@ -73,6 +73,12 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
                                                                              "transport",
                                                                              "Native-Transport-Requests");
 
+    /** Where work resumed after a request thread stopped waiting on it runs; may park. */
+    public static LocalAwareExecutorPlus requestExecutor()
+    {
+        return requestExecutor;
+    }
+
     /** CASSANDRA-17812: Rate-limit new client connection setup to avoid overwhelming during bcrypt
      *
      * authExecutor is a separate thread pool for handling requests on connections that need to be authenticated.

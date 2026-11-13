@@ -17,11 +17,15 @@
  */
 package org.apache.cassandra.service.reads;
 
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+
 import com.google.common.base.Preconditions;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.concurrent.ExecutorLocals;
 import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.ConsistencyLevel;
@@ -49,6 +53,7 @@ import org.apache.cassandra.tracing.TraceState;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.utils.FBUtilities;
+import org.apache.cassandra.utils.JVMStabilityInspector;
 
 import static com.google.common.collect.Iterables.all;
 import static java.util.concurrent.TimeUnit.MICROSECONDS;
@@ -262,6 +267,15 @@ public abstract class AbstractReadExecutor
      */
     boolean shouldSpeculateAndMaybeWait()
     {
+        long speculateAt = speculateAtNanos();
+        return speculateAt != NO_SPECULATION && !handler.awaitUntil(speculateAt);
+    }
+
+    private static final long NO_SPECULATION = Long.MIN_VALUE;
+
+    /** When to speculate if the read is still unanswered, or {@link #NO_SPECULATION}. */
+    private long speculateAtNanos()
+    {
         long now = preciseTime.now();
         long sampleLatencyNanos = MICROSECONDS.toNanos(cfs.sampleReadLatencyMicros);
         // no latency information, or we're overloaded
@@ -269,13 +283,13 @@ public abstract class AbstractReadExecutor
         {
             if (logger.isTraceEnabled())
                 logger.trace("Decided not to speculate as {}ns > {}ns", sampleLatencyNanos, command.getTimeout(NANOSECONDS));
-            return false;
+            return NO_SPECULATION;
         }
 
         if (now + sampleLatencyNanos > requestTime.clientDeadline())
         {
             logger.trace("Decided not to speculate as native transport timeout will be reached before speculating");
-            return false;
+            return NO_SPECULATION;
         }
 
         // We track latency based on request processing time, since the amount of time that request spends in the queue
@@ -283,8 +297,91 @@ public abstract class AbstractReadExecutor
         if (logger.isTraceEnabled())
             logger.trace("Awaiting {}ns before speculating", sampleLatencyNanos);
 
-        return !handler.awaitUntil(requestTime.startedAtNanos() + sampleLatencyNanos);
+        return requestTime.startedAtNanos() + sampleLatencyNanos;
     }
+
+    /**
+     * The non-blocking form of {@link #maybeTryAdditionalReplicas}: schedules the speculative request on
+     * {@code scheduler} instead of waiting for it. Call {@link #closeSpeculation} before
+     * {@link #collectResponses}.
+     */
+    public void scheduleAdditionalReplicas(ScheduledExecutorService scheduler)
+    {
+        long at = speculateAtNanos();
+        synchronized (this)
+        {
+            speculateAt = at;
+        }
+        if (at == NO_SPECULATION || !speculatesOnTimer())
+            return;
+        // Sent from the timer thread, so carry the request's context (tracing) as the blocking path would
+        ExecutorLocals locals = ExecutorLocals.current();
+        ScheduledFuture<?> scheduled = scheduler.schedule(() -> {
+            ExecutorLocals previous = locals.get();
+            try
+            {
+                synchronized (this)
+                {
+                    if (!speculationClosed && !handler.isSignalled())
+                        speculate();
+                }
+            }
+            catch (Throwable t)
+            {
+                // The read still completes, by another response or its deadline
+                JVMStabilityInspector.inspectThrowable(t);
+                logger.warn("Speculative read retry failed", t);
+            }
+            finally
+            {
+                previous.close();
+            }
+        }, Math.max(0, at - preciseTime.now()), NANOSECONDS);
+        synchronized (this)
+        {
+            speculation = scheduled;
+        }
+    }
+
+    /**
+     * Stops a scheduled speculation from sending once this returns, so the plan and metrics the caller reads
+     * next are final.
+     */
+    public synchronized void closeSpeculation()
+    {
+        speculationClosed = true;
+        if (speculation != null)
+            speculation.cancel(false);
+        // A never-speculating read counts what the blocking wait would have: unanswered at the speculation time
+        if (speculateAt != NO_SPECULATION && !speculatesOnTimer() && signalledAtNanos > speculateAt)
+            onSpeculationUnavailable();
+    }
+
+    private long speculateAt = NO_SPECULATION;
+    private ScheduledFuture<?> speculation;
+    private boolean speculationClosed;
+    /** When the handler signalled, as seen by the async caller; Long.MAX_VALUE until then. */
+    private volatile long signalledAtNanos = Long.MAX_VALUE;
+
+    /** For the async caller, which observes the signal. */
+    public void markSignalled(long nowNanos)
+    {
+        signalledAtNanos = nowNanos;
+    }
+
+    public ReadCallback<?, ?> handler()
+    {
+        return handler;
+    }
+
+    boolean speculatesOnTimer()
+    {
+        return false;
+    }
+
+    void speculate() {}
+
+    void onSpeculationUnavailable() {}
 
     ReplicaPlan.ForTokenRead replicaPlan()
     {
@@ -320,6 +417,13 @@ public abstract class AbstractReadExecutor
                 cfs.metric.speculativeInsufficientReplicas.inc();
             }
         }
+
+        @Override
+        void onSpeculationUnavailable()
+        {
+            if (logFailedSpeculation)
+                cfs.metric.speculativeInsufficientReplicas.inc();
+        }
     }
 
     static class SpeculatingReadExecutor extends AbstractReadExecutor
@@ -341,57 +445,67 @@ public abstract class AbstractReadExecutor
         public void maybeTryAdditionalReplicas()
         {
             if (shouldSpeculateAndMaybeWait())
+                speculate();
+        }
+
+        @Override
+        boolean speculatesOnTimer()
+        {
+            return true;
+        }
+
+        @Override
+        void speculate()
+        {
+            //Handle speculation stats first in case the callback fires immediately
+            cfs.metric.speculativeRetries.inc();
+            speculated = true;
+
+            ReplicaPlan.ForTokenRead replicaPlan = replicaPlan();
+            ReadCommand retryCommand;
+            Replica extraReplica;
+            if (handler.resolver.isDataPresent())
             {
-                //Handle speculation stats first in case the callback fires immediately
-                cfs.metric.speculativeRetries.inc();
-                speculated = true;
+                extraReplica = replicaPlan.firstUncontactedCandidate(replica -> true);
 
-                ReplicaPlan.ForTokenRead replicaPlan = replicaPlan();
-                ReadCommand retryCommand;
-                Replica extraReplica;
-                if (handler.resolver.isDataPresent())
-                {
-                    extraReplica = replicaPlan.firstUncontactedCandidate(replica -> true);
+                // we should only use a SpeculatingReadExecutor if we have an extra replica to speculate against
+                assert extraReplica != null;
 
-                    // we should only use a SpeculatingReadExecutor if we have an extra replica to speculate against
-                    assert extraReplica != null;
-
-                    retryCommand = extraReplica.isTransient()
-                            ? command.copyAsTransientQuery(extraReplica)
-                            : command.copyAsDigestQuery(extraReplica);
-                }
-                else
-                {
-                    extraReplica = replicaPlan.firstUncontactedCandidate(Replica::isFull);
-                    retryCommand = command;
-                    if (extraReplica == null)
-                    {
-                        cfs.metric.speculativeInsufficientReplicas.inc();
-                        // cannot safely speculate a new data request, without more work - requests assumed to be
-                        // unique per endpoint, and we have no full nodes left to speculate against
-                        return;
-                    }
-                }
-
-                // we must update the plan to include this new node, else when we come to read-repair, we may not include this
-                // speculated response in the data requests we make again, and we will not be able to 'speculate' an extra repair read,
-                // nor would we be able to speculate a new 'write' if the repair writes are insufficient
-                super.replicaPlan.addToContacts(extraReplica);
-
-                if (traceState != null)
-                    traceState.trace("speculating read retry on {}", extraReplica);
-                logger.trace("speculating read retry on {}", extraReplica);
-                MessagingService.instance().sendWithCallback(retryCommand.createMessage(false, requestTime), extraReplica.endpoint(), handler);
+                retryCommand = extraReplica.isTransient()
+                        ? command.copyAsTransientQuery(extraReplica)
+                        : command.copyAsDigestQuery(extraReplica);
             }
+            else
+            {
+                extraReplica = replicaPlan.firstUncontactedCandidate(Replica::isFull);
+                retryCommand = command;
+                if (extraReplica == null)
+                {
+                    cfs.metric.speculativeInsufficientReplicas.inc();
+                    // cannot safely speculate a new data request, without more work - requests assumed to be
+                    // unique per endpoint, and we have no full nodes left to speculate against
+                    return;
+                }
+            }
+
+            // we must update the plan to include this new node, else when we come to read-repair, we may not include this
+            // speculated response in the data requests we make again, and we will not be able to 'speculate' an extra repair read,
+            // nor would we be able to speculate a new 'write' if the repair writes are insufficient
+            super.replicaPlan.addToContacts(extraReplica);
+
+            if (traceState != null)
+                traceState.trace("speculating read retry on {}", extraReplica);
+            logger.trace("speculating read retry on {}", extraReplica);
+            MessagingService.instance().sendWithCallback(retryCommand.createMessage(false, requestTime), extraReplica.endpoint(), handler);
         }
 
         @Override
         void onReadTimeout()
         {
-            //Shouldn't be possible to get here without first attempting to speculate even if the
-            //timing is bad
-            assert speculated;
-            cfs.metric.speculativeFailedRetries.inc();
+            // A blocking read always tries to speculate first; an async read's deadline can fire before its
+            // speculation is due, so there is nothing to count
+            if (speculated)
+                cfs.metric.speculativeFailedRetries.inc();
         }
     }
 
@@ -443,9 +557,26 @@ public abstract class AbstractReadExecutor
      */
     public void awaitResponses(boolean logBlockingReadRepairAttempt) throws ReadTimeoutException
     {
+        handleResponses(true, logBlockingReadRepairAttempt);
+    }
+
+    /**
+     * {@link #awaitResponses} for a caller that has already waited, until the handler signalled or the read's
+     * deadline passed.
+     */
+    public void collectResponses(boolean logBlockingReadRepairAttempt) throws ReadTimeoutException
+    {
+        handleResponses(false, logBlockingReadRepairAttempt);
+    }
+
+    private void handleResponses(boolean await, boolean logBlockingReadRepairAttempt) throws ReadTimeoutException
+    {
         try
         {
-            handler.awaitResults();
+            if (await)
+                handler.awaitResults();
+            else
+                handler.verdict(handler.isSignalled());
             assert digestResolver.isDataPresent() : "awaitResults returned with no data present.";
         }
         catch (ReadTimeoutException e)

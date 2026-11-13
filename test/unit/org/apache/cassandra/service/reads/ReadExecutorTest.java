@@ -18,6 +18,7 @@
 
 package org.apache.cassandra.service.reads;
 
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -28,6 +29,7 @@ import org.junit.Test;
 import org.apache.cassandra.SchemaLoader;
 import org.apache.cassandra.ServerTestUtils;
 import org.apache.cassandra.Util;
+import org.apache.cassandra.concurrent.ScheduledExecutors;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.ConsistencyLevel;
 import org.apache.cassandra.db.Keyspace;
@@ -48,12 +50,15 @@ import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.schema.KeyspaceParams;
 import org.apache.cassandra.tcm.Epoch;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.utils.concurrent.Future;
 
 import static java.util.concurrent.TimeUnit.DAYS;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.cassandra.db.ConsistencyLevel.LOCAL_QUORUM;
 import static org.apache.cassandra.locator.ReplicaUtils.full;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -241,6 +246,143 @@ public class ReadExecutorTest
             assertSame(ExceptionUtils.getStackTrace(t), ReadFailureException.class, t.getClass());
             assertTrue(t.getMessage().contains(RequestFailureReason.READ_TOO_MANY_TOMBSTONES.name()));
         }
+    }
+
+    @Test
+    public void testWhenSignalledCompletesOnFailureQuorum()
+    {
+        ReadCallback<?, ?> callback = neverSpeculating(LOCAL_QUORUM).handler;
+        Future<Void> signalled = callback.whenSignalled();
+        assertFalse(signalled.isDone());
+
+        for (InetAddressAndPort endpoint : targets.endpoints())
+            callback.onFailure(endpoint, RequestFailure.READ_TOO_MANY_TOMBSTONES);
+
+        assertTrue(signalled.isSuccess());
+        assertSame(signalled, callback.whenSignalled());
+        assertVerdictThrows(ReadFailureException.class, () -> callback.verdict(true));
+    }
+
+    @Test
+    public void testWhenSignalledAfterSignalIsAlreadyDone()
+    {
+        ReadCallback<?, ?> callback = neverSpeculating(LOCAL_QUORUM).handler;
+        for (InetAddressAndPort endpoint : targets.endpoints())
+            callback.onFailure(endpoint, RequestFailure.READ_TOO_MANY_TOMBSTONES);
+
+        assertTrue(callback.whenSignalled().isSuccess());
+    }
+
+    @Test
+    public void testVerdictWithoutSignalIsTimeout()
+    {
+        ReadCallback<?, ?> callback = neverSpeculating(LOCAL_QUORUM).handler;
+        assertVerdictThrows(ReadTimeoutException.class, () -> callback.verdict(false));
+    }
+
+    @Test
+    public void testWhenSignalledRacingSignalAlwaysCompletes() throws Throwable
+    {
+        for (int i = 0; i < 2000; i++)
+        {
+            ReadCallback<?, ?> callback = neverSpeculating(LOCAL_QUORUM).handler;
+            CyclicBarrier start = new CyclicBarrier(2);
+            Thread failer = new Thread(() -> {
+                try
+                {
+                    start.await();
+                }
+                catch (Exception e)
+                {
+                    throw new RuntimeException(e);
+                }
+                for (InetAddressAndPort endpoint : targets.endpoints())
+                    callback.onFailure(endpoint, RequestFailure.READ_TOO_MANY_TOMBSTONES);
+            });
+            failer.start();
+            start.await();
+            Future<Void> signalled = callback.whenSignalled();
+            failer.join();
+            assertTrue("iteration " + i, signalled.isSuccess());
+        }
+    }
+
+    @Test
+    public void testScheduledSpeculationFires() throws Throwable
+    {
+        cfs.sampleReadLatencyMicros = MILLISECONDS.toMicros(50);
+        try
+        {
+            AbstractReadExecutor executor = new AbstractReadExecutor.SpeculatingReadExecutor(ReadCoordinator.DEFAULT, cfs, new MockSinglePartitionReadCommand(1000), plan(LOCAL_QUORUM, targets, targets.subList(0, 2)), Dispatcher.RequestTime.forImmediateExecution());
+            executor.scheduleAdditionalReplicas(ScheduledExecutors.scheduledFastTasks);
+            long deadline = System.nanoTime() + SECONDS.toNanos(10);
+            while (cfs.metric.speculativeRetries.getCount() == 0 && System.nanoTime() < deadline)
+                Thread.sleep(10);
+            assertEquals(1, cfs.metric.speculativeRetries.getCount());
+        }
+        finally
+        {
+            cfs.sampleReadLatencyMicros = 0;
+        }
+    }
+
+    @Test
+    public void testDeadlineBeforeScheduledSpeculation() throws Throwable
+    {
+        cfs.sampleReadLatencyMicros = MILLISECONDS.toMicros(50);
+        try
+        {
+            AbstractReadExecutor executor = new AbstractReadExecutor.SpeculatingReadExecutor(ReadCoordinator.DEFAULT, cfs, new MockSinglePartitionReadCommand(1000), plan(LOCAL_QUORUM, targets, targets.subList(0, 2)), Dispatcher.RequestTime.forImmediateExecution());
+            executor.scheduleAdditionalReplicas(ScheduledExecutors.scheduledFastTasks);
+            executor.closeSpeculation();
+            assertVerdictThrows(ReadTimeoutException.class, () -> executor.collectResponses(false));
+
+            Thread.sleep(200);
+            assertEquals("a closed speculation never sends", 0, cfs.metric.speculativeRetries.getCount());
+            assertEquals(0, cfs.metric.speculativeFailedRetries.getCount());
+        }
+        finally
+        {
+            cfs.sampleReadLatencyMicros = 0;
+        }
+    }
+
+    @Test
+    public void testNeverSpeculatingCountsUnansweredAtSpeculationTime()
+    {
+        AbstractReadExecutor executor = neverSpeculating(LOCAL_QUORUM, true);
+        executor.scheduleAdditionalReplicas(ScheduledExecutors.scheduledFastTasks);
+        executor.closeSpeculation();
+        assertEquals(1, cfs.metric.speculativeInsufficientReplicas.getCount());
+
+        executor = neverSpeculating(LOCAL_QUORUM, true);
+        executor.scheduleAdditionalReplicas(ScheduledExecutors.scheduledFastTasks);
+        executor.markSignalled(Long.MIN_VALUE);
+        executor.closeSpeculation();
+        assertEquals("answered before the speculation time", 1, cfs.metric.speculativeInsufficientReplicas.getCount());
+    }
+
+    private static void assertVerdictThrows(Class<? extends Throwable> expected, Runnable verdict)
+    {
+        try
+        {
+            verdict.run();
+            fail("expected " + expected.getSimpleName());
+        }
+        catch (Throwable t)
+        {
+            assertSame(ExceptionUtils.getStackTrace(t), expected, t.getClass());
+        }
+    }
+
+    private AbstractReadExecutor neverSpeculating(ConsistencyLevel consistencyLevel)
+    {
+        return neverSpeculating(consistencyLevel, false);
+    }
+
+    private AbstractReadExecutor neverSpeculating(ConsistencyLevel consistencyLevel, boolean logFailedSpeculation)
+    {
+        return new AbstractReadExecutor.NeverSpeculatingReadExecutor(ReadCoordinator.DEFAULT, cfs, new MockSinglePartitionReadCommand(), plan(targets, consistencyLevel), Dispatcher.RequestTime.forImmediateExecution(), logFailedSpeculation);
     }
 
     public static class MockSinglePartitionReadCommand extends SinglePartitionReadCommand

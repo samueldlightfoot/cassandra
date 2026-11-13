@@ -50,6 +50,7 @@ import org.slf4j.LoggerFactory;
 import org.apache.cassandra.audit.AuditLogContext;
 import org.apache.cassandra.audit.AuditLogEntryType;
 import org.apache.cassandra.auth.Permission;
+import org.apache.cassandra.config.CassandraRelevantProperties;
 import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.ColumnIdentifier;
 import org.apache.cassandra.cql3.ColumnSpecification;
@@ -136,6 +137,8 @@ import org.apache.cassandra.transport.messages.ResultMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.NoSpamLogger;
+import org.apache.cassandra.utils.concurrent.Future;
+import org.apache.cassandra.utils.concurrent.ImmediateFuture;
 
 import static java.lang.String.format;
 import static org.apache.cassandra.cql3.restrictions.StatementRestrictions.requiresAllowFilteringIfNotSpecified;
@@ -368,85 +371,174 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
     @Override
     public ResultMessage.Rows execute(QueryState state, QueryOptions options, Dispatcher.RequestTime requestTime)
     {
-        ConsistencyLevel cl = options.getConsistency();
-        checkNotNull(cl, "Invalid empty consistency level");
+        return new Execution(state, options).run(requestTime);
+    }
 
-        cl.validateForRead();
-        if (Guardrails.readConsistencyLevels.enabled(state.getClientState())) // to avoid EnumSet allocation
-            Guardrails.readConsistencyLevels.guard(EnumSet.of(cl), state.getClientState());
+    /**
+     * Unpaged and single-partition-paged reads wait for replicas without parking a thread when async coordinator
+     * reads are on; the rows are then built on whichever thread completes the read.
+     */
+    @Override
+    public Future<ResultMessage> executeAsync(QueryState state, QueryOptions options, Dispatcher.RequestTime requestTime)
+    {
+        if (!ASYNC_COORDINATOR_READS)
+            return ImmediateFuture.success(execute(state, options, requestTime));
+        return new Execution(state, options).runAsync(requestTime);
+    }
 
-        long nowInSec = options.getNowInSeconds(state);
-        int userLimit = getLimit(options);
-        int userPerPartitionLimit = getPerPartitionLimit(options);
-        int pageSize = options.getPageSize();
-        boolean unmask = !table.hasMaskedColumns() || state.getClientState().hasTablePermission(table, Permission.UNMASK);
+    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean();
 
-        Selectors selectors = selection.newSelectors(options);
-        AggregationSpecification aggregationSpec = getAggregationSpec(options);
-        DataLimits limit = getDataLimits(userLimit, userPerPartitionLimit, pageSize, aggregationSpec);
+    /** One execution's effective options, limits and query, shared by the blocking and async paths. */
+    private final class Execution
+    {
+        private final QueryState state;
+        private final QueryOptions options;
+        private final ConsistencyLevel cl;
+        private final long nowInSec;
+        private final int userLimit;
+        private final int pageSize;
+        private final boolean unmask;
+        private final Selectors selectors;
+        private final AggregationSpecification aggregationSpec;
+        private final ReadQuery query;
 
-        // Handle additional validation for topK queries
-        if (restrictions.isTopK())
+        private Execution(QueryState state, QueryOptions options)
         {
-            checkFalse(aggregationSpec != null, TOPK_AGGREGATION_ERROR);
+            ConsistencyLevel cl = options.getConsistency();
+            checkNotNull(cl, "Invalid empty consistency level");
 
-            // We aren't going to allow SERIAL at all, so we can error out on those.
-            checkFalse(options.getConsistency() == ConsistencyLevel.LOCAL_SERIAL ||
-                       options.getConsistency() == ConsistencyLevel.SERIAL,
-                       String.format(TOPK_CONSISTENCY_LEVEL_ERROR, options.getConsistency()));
+            cl.validateForRead();
+            if (Guardrails.readConsistencyLevels.enabled(state.getClientState())) // to avoid EnumSet allocation
+                Guardrails.readConsistencyLevels.guard(EnumSet.of(cl), state.getClientState());
 
-            if (options.getConsistency().needsReconciliation())
+            long nowInSec = options.getNowInSeconds(state);
+            int userLimit = getLimit(options);
+            int userPerPartitionLimit = getPerPartitionLimit(options);
+            int pageSize = options.getPageSize();
+            boolean unmask = !table.hasMaskedColumns() || state.getClientState().hasTablePermission(table, Permission.UNMASK);
+
+            Selectors selectors = selection.newSelectors(options);
+            AggregationSpecification aggregationSpec = getAggregationSpec(options);
+            DataLimits limit = getDataLimits(userLimit, userPerPartitionLimit, pageSize, aggregationSpec);
+
+            // Handle additional validation for topK queries
+            if (restrictions.isTopK())
             {
-                ConsistencyLevel supplied = options.getConsistency();
-                ConsistencyLevel downgrade = supplied.isDatacenterLocal() ? ConsistencyLevel.LOCAL_ONE : ConsistencyLevel.ONE;
+                checkFalse(aggregationSpec != null, TOPK_AGGREGATION_ERROR);
 
-                options = QueryOptions.withConsistencyLevel(options, downgrade);
+                // We aren't going to allow SERIAL at all, so we can error out on those.
+                checkFalse(options.getConsistency() == ConsistencyLevel.LOCAL_SERIAL ||
+                           options.getConsistency() == ConsistencyLevel.SERIAL,
+                           String.format(TOPK_CONSISTENCY_LEVEL_ERROR, options.getConsistency()));
 
-                ClientWarn.instance.warn(String.format(TOPK_CONSISTENCY_LEVEL_WARNING, supplied, downgrade));
+                if (options.getConsistency().needsReconciliation())
+                {
+                    ConsistencyLevel supplied = options.getConsistency();
+                    ConsistencyLevel downgrade = supplied.isDatacenterLocal() ? ConsistencyLevel.LOCAL_ONE : ConsistencyLevel.ONE;
+
+                    options = QueryOptions.withConsistencyLevel(options, downgrade);
+
+                    ClientWarn.instance.warn(String.format(TOPK_CONSISTENCY_LEVEL_WARNING, supplied, downgrade));
+                }
+
+                checkFalse(limit.isUnlimited(), TOPK_LIMIT_ERROR);
+
+                checkFalse(limit.perPartitionCount() != DataLimits.NO_LIMIT, TOPK_PARTITION_LIMIT_ERROR);
+
+                if (pageSize > 0 && pageSize < limit.count())
+                {
+                    int oldPageSize = pageSize;
+                    pageSize = limit.count();
+                    limit = getDataLimits(userLimit, userPerPartitionLimit, pageSize, aggregationSpec);
+                    options = QueryOptions.withPageSize(options, pageSize);
+                    ClientWarn.instance.warn(String.format(TOPK_PAGE_SIZE_WARNING, oldPageSize, limit.count(), pageSize));
+                }
             }
 
-            checkFalse(limit.isUnlimited(), TOPK_LIMIT_ERROR);
+            ReadQuery query = getQuery(options, state.getClientState(), selectors.getColumnFilter(), nowInSec, limit, PotentialTxnConflicts.DISALLOW);
 
-            checkFalse(limit.perPartitionCount() != DataLimits.NO_LIMIT, TOPK_PARTITION_LIMIT_ERROR);
+            if (options.isReadThresholdsEnabled())
+                query.trackWarnings();
 
-            if (pageSize > 0 && pageSize < limit.count())
+            this.state = state;
+            this.options = options;
+            this.cl = cl; // pagers use the client's level; topK may have lowered options', which unpaged reads use
+            this.nowInSec = nowInSec;
+            this.userLimit = userLimit;
+            this.pageSize = pageSize;
+            this.unmask = unmask;
+            this.selectors = selectors;
+            this.aggregationSpec = aggregationSpec;
+            this.query = query;
+        }
+
+        private boolean paged()
+        {
+            return !(aggregationSpec == null && (pageSize <= 0 || (query.limits().count() <= pageSize) || query.isTopK()));
+        }
+
+        private Pager pager()
+        {
+            return Pager.forDistributedQuery(getPager(query, options), cl, state.getClientState());
+        }
+
+        private ResultMessage.Rows run(Dispatcher.RequestTime requestTime)
+        {
+            ResultMessage.Rows rows;
+
+            if (!paged())
             {
-                int oldPageSize = pageSize;
-                pageSize = limit.count();
-                limit = getDataLimits(userLimit, userPerPartitionLimit, pageSize, aggregationSpec);
-                options = QueryOptions.withPageSize(options, pageSize);
-                ClientWarn.instance.warn(String.format(TOPK_PAGE_SIZE_WARNING, oldPageSize, limit.count(), pageSize));
+                rows = execute(query, options, state.getClientState(), selectors, nowInSec, userLimit, null, requestTime, unmask);
             }
+            else
+            {
+                rows = execute(state,
+                               pager(),
+                               options,
+                               selectors,
+                               pageSize,
+                               nowInSec,
+                               userLimit,
+                               aggregationSpec,
+                               requestTime,
+                               unmask);
+            }
+            return recordResponseSize(rows);
         }
 
-        ReadQuery query = getQuery(options, state.getClientState(), selectors.getColumnFilter(), nowInSec, limit, PotentialTxnConflicts.DISALLOW);
-
-        if (options.isReadThresholdsEnabled())
-            query.trackWarnings();
-        ResultMessage.Rows rows;
-
-        if (aggregationSpec == null && (pageSize <= 0 || (query.limits().count() <= pageSize) || query.isTopK()))
+        private Future<ResultMessage> runAsync(Dispatcher.RequestTime requestTime)
         {
-            rows = execute(query, options, state.getClientState(), selectors, nowInSec, userLimit, null, requestTime, unmask);
-        }
-        else
-        {
-            QueryPager pager = getPager(query, options);
+            if (!paged())
+            {
+                return query.executeAsync(options.getConsistency(), state.getClientState(), requestTime).map(data -> {
+                    try (PartitionIterator partitions = data)
+                    {
+                        return recordResponseSize(processResults(partitions, options, selectors, nowInSec, userLimit, null, unmask, state.getClientState()));
+                    }
+                });
+            }
 
-            rows = execute(state,
-                           Pager.forDistributedQuery(pager, cl, state.getClientState()),
-                           options,
-                           selectors,
-                           pageSize,
-                           nowInSec,
-                           userLimit,
-                           aggregationSpec,
-                           requestTime,
-                           unmask);
+            // Aggregations page internally, fetching every page before the response
+            if (aggregationSpec != null)
+                return ImmediateFuture.success(run(requestTime));
+
+            Pager pager = pager();
+            checkPageable(state, pageSize, aggregationSpec);
+            return pager.fetchPageAsync(pageSize, requestTime).map(page -> {
+                ResultMessage.Rows msg;
+                try (PartitionIterator partitions = page)
+                {
+                    msg = processResults(partitions, options, selectors, nowInSec, userLimit, aggregationSpec, unmask, state.getClientState());
+                }
+                return recordResponseSize(setMorePages(pager, msg));
+            });
         }
+    }
+
+    private ResultMessage.Rows recordResponseSize(ResultMessage.Rows rows)
+    {
         if (!SchemaConstants.isSystemKeyspace(table.keyspace))
             ClientRequestSizeMetrics.recordReadResponseMetrics(rows, restrictions, selection);
-
         return rows;
     }
 
@@ -566,6 +658,11 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
 
         public abstract PartitionIterator fetchPage(int pageSize, Dispatcher.RequestTime requestTime);
 
+        public Future<PartitionIterator> fetchPageAsync(int pageSize, Dispatcher.RequestTime requestTime)
+        {
+            return ImmediateFuture.success(fetchPage(pageSize, requestTime));
+        }
+
         public static class NormalPager extends Pager
         {
             private final ConsistencyLevel consistency;
@@ -581,6 +678,12 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
             public PartitionIterator fetchPage(int pageSize, Dispatcher.RequestTime requestTime)
             {
                 return pager.fetchPage(pageSize, consistency, clientState, requestTime);
+            }
+
+            @Override
+            public Future<PartitionIterator> fetchPageAsync(int pageSize, Dispatcher.RequestTime requestTime)
+            {
+                return pager.fetchPageAsync(pageSize, consistency, clientState, requestTime);
             }
         }
 
@@ -612,6 +715,19 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
                                        Dispatcher.RequestTime requestTime,
                                        boolean unmask)
     {
+        checkPageable(state, pageSize, aggregationSpec);
+
+        ResultMessage.Rows msg;
+        try (PartitionIterator page = pager.fetchPage(pageSize, requestTime))
+        {
+            msg = processResults(page, options, selectors, nowInSec, userLimit, aggregationSpec, unmask, state.getClientState());
+        }
+
+        return setMorePages(pager, msg);
+    }
+
+    private void checkPageable(QueryState state, int pageSize, AggregationSpecification aggregationSpec)
+    {
         Guardrails.pageSize.guard(pageSize, table(), false, state.getClientState());
 
         if (aggregationSpecFactory != null)
@@ -635,15 +751,11 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
         checkFalse(pageSize > 0 && needsPostQueryOrdering(),
                   "Cannot page queries with both ORDER BY and a IN restriction on the partition key;"
                   + " you must either remove the ORDER BY or the IN and sort client side, or disable paging for this query");
+    }
 
-        ResultMessage.Rows msg;
-        try (PartitionIterator page = pager.fetchPage(pageSize, requestTime))
-        {
-            msg = processResults(page, options, selectors, nowInSec, userLimit, aggregationSpec, unmask, state.getClientState());
-        }
-
-        // Please note that the isExhausted state of the pager only gets updated when we've closed the page, so this
-        // shouldn't be moved inside the 'try' above.
+    private static ResultMessage.Rows setMorePages(Pager pager, ResultMessage.Rows msg)
+    {
+        // The pager's isExhausted state only updates when the page is closed, so call this after closing it.
         if (!pager.isExhausted() && !pager.pager.isTopK())
             msg.result.metadata.setHasMorePages(pager.state());
 

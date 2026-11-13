@@ -53,7 +53,9 @@ import org.apache.cassandra.service.reads.thresholds.WarningsSnapshot;
 import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.utils.concurrent.AsyncPromise;
 import org.apache.cassandra.utils.concurrent.Condition;
+import org.apache.cassandra.utils.concurrent.Future;
 import org.apache.cassandra.utils.concurrent.UncheckedInterruptedException;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -81,6 +83,10 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
     private volatile WarningContext warningContext;
     private static final AtomicReferenceFieldUpdater<ReadCallback, WarningContext> warningsUpdater
         = AtomicReferenceFieldUpdater.newUpdater(ReadCallback.class, WarningContext.class, "warningContext");
+    /** Created only for async waiters; the blocking path never allocates it. */
+    private volatile AsyncPromise<Void> signalled;
+    private static final AtomicReferenceFieldUpdater<ReadCallback, AsyncPromise> signalledUpdater
+        = AtomicReferenceFieldUpdater.newUpdater(ReadCallback.class, AsyncPromise.class, "signalled");
 
     public ReadCallback(ResponseResolver<E, P> resolver, ReadCommand command, ReplicaPlan.Shared<E, P> replicaPlan, Dispatcher.RequestTime requestTime)
     {
@@ -131,9 +137,49 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
         }
     }
 
+    /**
+     * Completes once when {@link #awaitResults} would stop waiting before its deadline. The caller owns the
+     * deadline, then calls {@link #verdict}.
+     */
+    public Future<Void> whenSignalled()
+    {
+        AsyncPromise<Void> promise = signalled;
+        if (promise == null)
+        {
+            signalledUpdater.compareAndSet(this, null, new AsyncPromise<Void>());
+            promise = signalled;
+        }
+        // signal() sets the condition before reading the promise, so one side or both completes it
+        if (condition.isSignalled())
+            promise.trySuccess(null);
+        return promise;
+    }
+
+    private void signal()
+    {
+        condition.signalAll();
+        AsyncPromise<Void> promise = signalled;
+        if (promise != null)
+            promise.trySuccess(null);
+    }
+
+    public boolean isSignalled()
+    {
+        return condition.isSignalled();
+    }
+
     public void awaitResults() throws ReadFailureException, ReadTimeoutException
     {
-        boolean signaled = await(command.getTimeout(MILLISECONDS), TimeUnit.MILLISECONDS);
+        verdict(await(command.getTimeout(MILLISECONDS), TimeUnit.MILLISECONDS));
+    }
+
+    /**
+     * Returns if the read succeeded, else throws what {@link #awaitResults} would. Records coordinator warnings
+     * in the current thread's state, so call it on a thread holding the request's warnings.
+     * @param signaled false if the deadline passed first
+     */
+    public void verdict(boolean signaled) throws ReadFailureException, ReadTimeoutException
+    {
         /**
          * Here we are checking isDataPresent in addition to the responses size because there is a possibility
          * that an asynchronous speculative execution request could be returning after a local failure already
@@ -239,7 +285,7 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
          * be accessible when we do signal. (see CASSANDRA-16807)
          */
         if (resolver.isDataPresent() && resolver.responses.size() >= replicaPlan().readQuorum())
-            condition.signalAll();
+            signal();
     }
 
     private WarningContext getWarningContext()
@@ -278,7 +324,7 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
         failureReasonByEndpoint.put(from, failure.reason);
 
         if (replicaPlan().readQuorum() + failuresUpdater.incrementAndGet(this) > replicaPlan().contacts().size())
-            condition.signalAll();
+            signal();
     }
 
     @Override

@@ -91,6 +91,8 @@ import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.NoSpamLogger;
 import org.apache.cassandra.utils.btree.BTreeSet;
+import org.apache.cassandra.utils.concurrent.Future;
+import org.apache.cassandra.utils.concurrent.ImmediateFuture;
 
 /**
  * A read command that selects a (part of a) single partition.
@@ -544,6 +546,15 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
             return EmptyIterators.partition();
 
         return StorageProxy.read(Group.one(this), consistency, requestTime);
+    }
+
+    @Override
+    public Future<PartitionIterator> executeAsync(ConsistencyLevel consistency, ClientState state, Dispatcher.RequestTime requestTime) throws RequestExecutionException
+    {
+        if (clusteringIndexFilter.isEmpty(metadata().comparator))
+            return ImmediateFuture.success(EmptyIterators.partition());
+
+        return StorageProxy.readAsync(Group.one(this), consistency, requestTime);
     }
 
     protected void recordLatency(TableMetrics metric, long latencyNanos)
@@ -1438,6 +1449,12 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
         {
             return StorageProxy.read(this, consistency, requestTime);
         }
+
+        @Override
+        public Future<PartitionIterator> executeAsync(ConsistencyLevel consistency, ClientState state, Dispatcher.RequestTime requestTime) throws RequestExecutionException
+        {
+            return StorageProxy.readAsync(this, consistency, requestTime);
+        }
     }
 
     public static class VirtualTableGroup extends Group
@@ -1456,6 +1473,12 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
             return PartitionIterators.concat(queries.stream()
                                                     .map(q -> q.execute(consistency, state, requestTime))
                                                     .collect(Collectors.toList()));
+        }
+
+        @Override
+        public Future<PartitionIterator> executeAsync(ConsistencyLevel consistency, ClientState state, Dispatcher.RequestTime requestTime) throws RequestExecutionException
+        {
+            return ImmediateFuture.success(execute(consistency, state, requestTime));
         }
     }
 

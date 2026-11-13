@@ -20,11 +20,11 @@ package org.apache.cassandra.distributed.test;
 
 import java.util.Arrays;
 
-import com.google.common.collect.ImmutableMap;
-
 import com.datastax.driver.core.PreparedStatement;
 import com.datastax.driver.core.Row;
 import com.datastax.driver.core.Session;
+import com.google.common.collect.ImmutableMap;
+
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;

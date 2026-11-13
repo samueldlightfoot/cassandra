@@ -38,15 +38,20 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
+import java.util.function.LongFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import com.codahale.metrics.Counter;
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.cache.CacheLoader;
 import com.google.common.collect.ImmutableList;
@@ -64,6 +69,7 @@ import accord.utils.Invariants;
 import org.apache.cassandra.batchlog.Batch;
 import org.apache.cassandra.batchlog.BatchlogManager;
 import org.apache.cassandra.concurrent.DebuggableTask.RunnableDebuggableTask;
+import org.apache.cassandra.concurrent.ExecutorLocals;
 import org.apache.cassandra.concurrent.ScheduledExecutors;
 import org.apache.cassandra.concurrent.ShardExecutors;
 import org.apache.cassandra.concurrent.Stage;
@@ -111,6 +117,7 @@ import org.apache.cassandra.exceptions.QueryCancelledException;
 import org.apache.cassandra.exceptions.ReadAbortException;
 import org.apache.cassandra.exceptions.ReadFailureException;
 import org.apache.cassandra.exceptions.ReadTimeoutException;
+import org.apache.cassandra.exceptions.RequestExecutionException;
 import org.apache.cassandra.exceptions.RequestFailure;
 import org.apache.cassandra.exceptions.RequestFailureException;
 import org.apache.cassandra.exceptions.RequestTimeoutException;
@@ -131,7 +138,9 @@ import org.apache.cassandra.locator.ReplicaPlan;
 import org.apache.cassandra.locator.ReplicaPlans;
 import org.apache.cassandra.locator.Replicas;
 import org.apache.cassandra.metrics.CASClientRequestMetrics;
+import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.ClientRequestSizeMetrics;
+import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.metrics.DenylistMetrics;
 import org.apache.cassandra.metrics.ReadRepairMetrics;
 import org.apache.cassandra.metrics.StorageMetrics;
@@ -179,8 +188,10 @@ import org.apache.cassandra.service.paxos.v1.ProposeCallback;
 import org.apache.cassandra.service.reads.AbstractReadExecutor;
 import org.apache.cassandra.service.reads.ReadCallback;
 import org.apache.cassandra.service.reads.ReadCoordinator;
+import org.apache.cassandra.service.reads.ShardReads;
 import org.apache.cassandra.service.reads.range.RangeCommands;
 import org.apache.cassandra.service.reads.repair.ReadRepair;
+import org.apache.cassandra.service.reads.thresholds.CoordinatorWarnings;
 import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tcm.membership.NodeState;
 import org.apache.cassandra.tcm.ownership.VersionedEndpoints;
@@ -208,6 +219,7 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.apache.cassandra.db.ConsistencyLevel.SERIAL;
 import static org.apache.cassandra.db.partitions.PartitionIterators.singletonIterator;
+import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 import static org.apache.cassandra.metrics.ClientRequestsMetricsHolder.casReadMetrics;
 import static org.apache.cassandra.metrics.ClientRequestsMetricsHolder.casWriteMetrics;
 import static org.apache.cassandra.metrics.ClientRequestsMetricsHolder.readMetrics;
@@ -2582,6 +2594,264 @@ public class StorageProxy implements StorageProxyMBean
     public static PartitionIterator read(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     throws UnavailableException, IsBootstrappingException, ReadFailureException, ReadTimeoutException, InvalidRequestException
     {
+        checkDenylist(group);
+
+        return consistencyLevel.isSerialConsistency()
+             ? readWithConsensus(group, consistencyLevel, requestTime)
+             : dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime);
+    }
+
+    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean();
+
+    private static final DefaultNameFactory ASYNC_READ_METRICS = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
+    /** Async reads with every response already in once sent, finished on the calling thread. */
+    private static final Counter asyncReadsImmediate = Metrics.counter(ASYNC_READ_METRICS.createMetricName("AsyncReadsImmediate"));
+    /** Async reads that waited for responses or the deadline, then resumed on the request pool. */
+    private static final Counter asyncReadsResumed = Metrics.counter(ASYNC_READ_METRICS.createMetricName("AsyncReadsResumed"));
+    /** Inline reads (see {@link ShardReads#isInline}) that had to wait, e.g. a dropped local read: the event
+     *  loop is freed, and the read finishes on the request pool. */
+    private static final Counter inlineReadsResumed = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsResumed"));
+
+    @VisibleForTesting
+    public static long asyncReadsImmediateCount() { return asyncReadsImmediate.getCount(); }
+    @VisibleForTesting
+    public static long asyncReadsResumedCount() { return asyncReadsResumed.getCount(); }
+    @VisibleForTesting
+    public static long inlineReadsResumedCount() { return inlineReadsResumed.getCount(); }
+
+    /**
+     * {@link #read}, without parking the calling thread on replica responses when the read allows it: once
+     * enough replicas answer or the deadline passes, the rest of the read and the future's listeners run on
+     * {@link Dispatcher#requestExecutor()} with the caller's thread-local context, or on the calling thread if
+     * every response is already in. Other reads (serial, Accord) run {@link #read} now.
+     */
+    public static Future<PartitionIterator> readAsync(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        try
+        {
+            if (!ASYNC_COORDINATOR_READS
+                || consistencyLevel.isSerialConsistency()
+                || ConsensusRequestRouter.mayReadNonSeriallyThroughAccord(ClusterMetadata.current(), group.queries.get(0).metadata().id))
+                return ImmediateFuture.success(read(group, consistencyLevel, requestTime));
+
+            checkDenylist(group);
+            Tracing.trace("Split reads into Accord {} and normal {}", null, group);
+        }
+        catch (Throwable t)
+        {
+            return ImmediateFuture.failure(t);
+        }
+
+        Future<PartitionIterator> regular = readRegularAsync(group, consistencyLevel, requestTime);
+        if (regular.isDone())
+            return completeReadAsync(regular.getNow(), regular.cause(), group, consistencyLevel, requestTime);
+
+        AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
+        regular.addCallback((partitions, failure) -> {
+            completeReadAsync(partitions, failure, group, consistencyLevel, requestTime).addCallback((completed, error) -> {
+                if (error == null)
+                    result.trySuccess(completed);
+                else
+                    result.tryFailure(error);
+            });
+        });
+        return result;
+    }
+
+    /**
+     * What {@link #dispatchReadWithRetryOnDifferentSystem} does with the outcome of a regular read. A retry reads
+     * synchronously, so on an event loop it moves to the request pool.
+     */
+    private static Future<PartitionIterator> completeReadAsync(PartitionIterator partitions, Throwable failure, SinglePartitionReadCommand.Group group,
+                                                               ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        try
+        {
+            if (failure == null || !isRetriable(failure, consistencyLevel))
+                return ImmediateFuture.success(completeReadOrThrow(partitions, failure, group));
+            if (!ShardReads.isInline())
+                return ImmediateFuture.success(dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime));
+
+            AsyncPromise<PartitionIterator> retried = new AsyncPromise<>();
+            new RequestContext().resume(retried, () -> dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime));
+            return retried;
+        }
+        catch (Throwable t)
+        {
+            return ImmediateFuture.failure(t);
+        }
+    }
+
+    /** Marks and traces a retriable regular-read failure as {@link #dispatchReadWithRetryOnDifferentSystem} does. */
+    private static boolean isRetriable(Throwable failure, ConsistencyLevel consistencyLevel)
+    {
+
+        if (failure instanceof RetryOnDifferentSystemException)
+        {
+            readMetrics.retryDifferentSystem.mark();
+            readMetricsForLevel(consistencyLevel).retryDifferentSystem.mark();
+            logger.debug("Retrying reads on different system because some reads were misrouted according to Accord");
+            Tracing.trace("Got {} from normal reads, will retry", failure);
+            return true;
+        }
+        if (failure instanceof CoordinatorBehindException)
+        {
+            readMetrics.retryCoordinatorBehind.mark();
+            readMetricsForLevel(consistencyLevel).retryCoordinatorBehind.mark();
+            logger.debug("Retrying reads now that coordinator has caught up to cluster metadata");
+            Tracing.trace("Got {} from normal reads, will retry", failure);
+            return true;
+        }
+        return false;
+    }
+
+    private static PartitionIterator completeReadOrThrow(PartitionIterator partitions, Throwable failure, SinglePartitionReadCommand.Group group)
+    {
+        if (failure == null)
+        {
+            Tracing.trace("Successfully executed normal reads");
+            return maybeEnforceLimits(partitions, group);
+        }
+        // Unexpected error so it would be helpful to have details
+        Tracing.trace("{}", getStackTraceAsToString(failure));
+        throw unchecked(failure);
+    }
+
+    /** {@link #readRegular}, waiting for responses without parking; see {@link #readAsync}. */
+    private static Future<PartitionIterator> readRegularAsync(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        long start = nanoTime();
+        AbstractReadExecutor[] reads;
+        try
+        {
+            reads = startReads(group.queries, consistencyLevel, ReadCoordinator.DEFAULT, requestTime);
+        }
+        catch (Throwable t)
+        {
+            return ImmediateFuture.failure(failReadRegular(t, start, consistencyLevel, group));
+        }
+
+        boolean allSignalled = true;
+        for (AbstractReadExecutor read : reads)
+            allSignalled &= read.handler().isSignalled();
+        if (allSignalled)
+        {
+            asyncReadsImmediate.inc();
+            try
+            {
+                return ImmediateFuture.success(finishReadRegular(reads, start, consistencyLevel, group));
+            }
+            catch (Throwable t)
+            {
+                return ImmediateFuture.failure(t);
+            }
+        }
+
+        asyncReadsResumed.inc();
+        if (ShardReads.isInline())
+            inlineReadsResumed.inc();
+        AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
+        // The latency metrics time the read, as the blocking path does, not its wait for a request-pool thread
+        LongFunction<PartitionIterator> finish = queuedNanos -> finishReadRegular(reads, start + queuedNanos, consistencyLevel, group);
+
+        ScheduledExecutorService scheduler = requestTime.timeoutScheduler() != null
+                                             ? requestTime.timeoutScheduler()
+                                             : ScheduledExecutors.scheduledFastTasks;
+        for (AbstractReadExecutor read : reads)
+            read.scheduleAdditionalReplicas(scheduler);
+
+        long deadline = Long.MIN_VALUE;
+        for (SinglePartitionReadCommand command : group.queries)
+            deadline = Math.max(deadline, requestTime.computeDeadline(command.getTimeout(NANOSECONDS)));
+        ResumeOnce resume = new ResumeOnce(new RequestContext(), finish, result);
+        resume.deadline = scheduler.schedule(resume, Math.max(0, deadline - nanoTime()), NANOSECONDS);
+
+        AtomicInteger unsignalled = new AtomicInteger(reads.length);
+        for (AbstractReadExecutor read : reads)
+        {
+            if (read.handler().isSignalled())
+            {
+                read.markSignalled(Long.MIN_VALUE);
+                if (unsignalled.decrementAndGet() == 0)
+                    resume.run();
+            }
+            else
+            {
+                read.handler().whenSignalled().addListener(() -> {
+                    read.markSignalled(nanoTime());
+                    if (unsignalled.decrementAndGet() == 0)
+                        resume.run();
+                });
+            }
+        }
+        return result;
+    }
+
+    /** Hands the rest of an async read to the request pool once: on the last response or at the deadline. */
+    private static final class ResumeOnce extends AtomicBoolean implements Runnable
+    {
+        private final RequestContext context;
+        /** Takes the time spent waiting for a request-pool thread. */
+        private final LongFunction<PartitionIterator> finish;
+        private final AsyncPromise<PartitionIterator> result;
+        volatile ScheduledFuture<?> deadline;
+
+        ResumeOnce(RequestContext context, LongFunction<PartitionIterator> finish, AsyncPromise<PartitionIterator> result)
+        {
+            this.context = context;
+            this.finish = finish;
+            this.result = result;
+        }
+
+        @Override
+        public void run()
+        {
+            if (!compareAndSet(false, true))
+                return;
+            ScheduledFuture<?> timer = deadline;
+            if (timer != null)
+                timer.cancel(false);
+            long handedOff = nanoTime();
+            context.resume(result, () -> finish.apply(nanoTime() - handedOff));
+        }
+    }
+
+    /** A request's thread-local context, captured on its thread so another thread can finish the request. */
+    private static final class RequestContext
+    {
+        private final ExecutorLocals locals = ExecutorLocals.current();
+        private final Object warnings = CoordinatorWarnings.share();
+
+        /** Runs {@code task} on the request pool under this context and completes {@code result} with its outcome. */
+        void resume(AsyncPromise<PartitionIterator> result, Supplier<PartitionIterator> task)
+        {
+            try
+            {
+                Dispatcher.requestExecutor().execute(locals, () -> {
+                    CoordinatorWarnings.restore(warnings);
+                    try
+                    {
+                        result.trySuccess(task.get());
+                    }
+                    catch (Throwable t)
+                    {
+                        result.tryFailure(t);
+                    }
+                    finally
+                    {
+                        CoordinatorWarnings.captureAndClear();
+                    }
+                });
+            }
+            catch (Throwable t)
+            {
+                result.tryFailure(t);
+            }
+        }
+    }
+
+    private static void checkDenylist(SinglePartitionReadCommand.Group group)
+    {
         if (DatabaseDescriptor.getPartitionDenylistEnabled() && DatabaseDescriptor.getDenylistReadsEnabled())
         {
             for (SinglePartitionReadCommand command : group.queries)
@@ -2594,10 +2864,6 @@ public class StorageProxy implements StorageProxyMBean
                 }
             }
         }
-
-        return consistencyLevel.isSerialConsistency()
-             ? readWithConsensus(group, consistencyLevel, requestTime)
-             : dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime);
     }
 
     public static boolean hasJoined()
@@ -2967,44 +3233,77 @@ public class StorageProxy implements StorageProxyMBean
         {
             return fetchRows(group.queries, consistencyLevel, coordinator, requestTime);
         }
-        catch (UnavailableException e)
+        catch (UnavailableException | ReadFailureException | ReadTimeoutException e)
         {
-            readMetrics.unavailables.mark();
-            readMetricsForLevel(consistencyLevel).unavailables.mark();
-            logRequestException(e, group.queries);
-            throw e;
-        }
-        catch (ReadTimeoutException e)
-        {
-            readMetrics.timeouts.mark();
-            readMetricsForLevel(consistencyLevel).timeouts.mark();
-            logRequestException(e, group.queries);
-            throw e;
-        }
-        catch (ReadAbortException e)
-        {
-            recordReadRegularAbort(consistencyLevel, e);
-            throw e;
-        }
-        catch (ReadFailureException e)
-        {
-            readMetrics.failures.mark();
-            readMetricsForLevel(consistencyLevel).failures.mark();
+            markReadRegularFailure(e, consistencyLevel, group);
             throw e;
         }
         finally
         {
-            // We don't base latency tracking on the startedAtNanos of the RequestTime because queries which involve
-            // internal paging may be composed of multiple distinct reads, whereas RequestTime relates to the single
-            // client request. This is a measure of how long this specific individual read took, not total time since
-            // processing of the client began.
-            long latency = nanoTime() - start;
-            readMetrics.addNano(latency);
-            readMetricsForLevel(consistencyLevel).addNano(latency);
-            // TODO avoid giving every command the same latency number.  Can fix this in CASSADRA-5329
-            for (ReadCommand command : group.queries)
-                Keyspace.openAndGetStore(command.metadata()).metric.coordinatorReadLatency.update(latency, TimeUnit.NANOSECONDS);
+            recordReadRegularLatency(start, consistencyLevel, group);
         }
+    }
+
+    private static PartitionIterator finishReadRegular(AbstractReadExecutor[] reads, long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group)
+    {
+        PartitionIterator partitions;
+        try
+        {
+            partitions = finishReads(reads, false);
+        }
+        catch (Throwable t)
+        {
+            throw unchecked(failReadRegular(t, start, consistencyLevel, group));
+        }
+        recordReadRegularLatency(start, consistencyLevel, group);
+        return partitions;
+    }
+
+    private static Throwable failReadRegular(Throwable failure, long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group)
+    {
+        if (failure instanceof UnavailableException || failure instanceof ReadFailureException || failure instanceof ReadTimeoutException)
+            markReadRegularFailure((RequestExecutionException) failure, consistencyLevel, group);
+        recordReadRegularLatency(start, consistencyLevel, group);
+        return failure;
+    }
+
+    private static void markReadRegularFailure(RequestExecutionException e, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group)
+    {
+        if (e instanceof UnavailableException)
+        {
+            readMetrics.unavailables.mark();
+            readMetricsForLevel(consistencyLevel).unavailables.mark();
+            logRequestException(e, group.queries);
+        }
+        else if (e instanceof ReadTimeoutException)
+        {
+            readMetrics.timeouts.mark();
+            readMetricsForLevel(consistencyLevel).timeouts.mark();
+            logRequestException(e, group.queries);
+        }
+        else if (e instanceof ReadAbortException)
+        {
+            recordReadRegularAbort(consistencyLevel, e);
+        }
+        else if (e instanceof ReadFailureException)
+        {
+            readMetrics.failures.mark();
+            readMetricsForLevel(consistencyLevel).failures.mark();
+        }
+    }
+
+    private static void recordReadRegularLatency(long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group)
+    {
+        // We don't base latency tracking on the startedAtNanos of the RequestTime because queries which involve
+        // internal paging may be composed of multiple distinct reads, whereas RequestTime relates to the single
+        // client request. This is a measure of how long this specific individual read took, not total time since
+        // processing of the client began.
+        long latency = nanoTime() - start;
+        readMetrics.addNano(latency);
+        readMetricsForLevel(consistencyLevel).addNano(latency);
+        // TODO avoid giving every command the same latency number.  Can fix this in CASSADRA-5329
+        for (ReadCommand command : group.queries)
+            Keyspace.openAndGetStore(command.metadata()).metric.coordinatorReadLatency.update(latency, TimeUnit.NANOSECONDS);
     }
 
     public static void recordReadRegularAbort(ConsistencyLevel consistencyLevel, Throwable cause)
@@ -3061,6 +3360,23 @@ public class StorageProxy implements StorageProxyMBean
                                                Dispatcher.RequestTime requestTime)
     throws UnavailableException, ReadFailureException, ReadTimeoutException
     {
+        AbstractReadExecutor[] reads = startReads(commands, consistencyLevel, coordinator, requestTime);
+
+        // if we have a speculating read executor and it looks like we may not receive a response from the initial
+        // set of replicas we sent messages to, speculatively send an additional messages to an un-contacted replica
+        for (AbstractReadExecutor read : reads)
+        {
+            read.maybeTryAdditionalReplicas();
+        }
+
+        return finishReads(reads, true);
+    }
+
+    private static AbstractReadExecutor[] startReads(List<SinglePartitionReadCommand> commands,
+                                                     ConsistencyLevel consistencyLevel,
+                                                     ReadCoordinator coordinator,
+                                                     Dispatcher.RequestTime requestTime)
+    {
         int cmdCount = commands.size();
 
         AbstractReadExecutor[] reads = new AbstractReadExecutor[cmdCount];
@@ -3084,12 +3400,21 @@ public class StorageProxy implements StorageProxyMBean
         {
             reads[i].executeAsync();
         }
+        return reads;
+    }
 
-        // if we have a speculating read executor and it looks like we may not receive a response from the initial
-        // set of replicas we sent messages to, speculatively send an additional messages to an un-contacted replica
-        for (int i=0; i<cmdCount; i++)
+    /**
+     * @param await false if the caller has already waited for every read's responses or deadline, and has stopped
+     *              its speculation
+     */
+    private static PartitionIterator finishReads(AbstractReadExecutor[] reads, boolean await)
+    {
+        int cmdCount = reads.length;
+
+        if (!await)
         {
-            reads[i].maybeTryAdditionalReplicas();
+            for (AbstractReadExecutor read : reads)
+                read.closeSpeculation();
         }
 
         // wait for enough responses to meet the consistency level. If there's a digest mismatch, begin the read
@@ -3097,7 +3422,10 @@ public class StorageProxy implements StorageProxyMBean
         boolean logBlockingRepairAttempts = instance.isLoggingReadRepairs();
         for (int i=0; i<cmdCount; i++)
         {
-            reads[i].awaitResponses(logBlockingRepairAttempts);
+            if (await)
+                reads[i].awaitResponses(logBlockingRepairAttempts);
+            else
+                reads[i].collectResponses(logBlockingRepairAttempts);
         }
 
         // read repair - if it looks like we may not receive enough full data responses to meet CL, send

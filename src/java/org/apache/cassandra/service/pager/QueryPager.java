@@ -26,6 +26,8 @@ import org.apache.cassandra.exceptions.RequestExecutionException;
 import org.apache.cassandra.exceptions.RequestValidationException;
 import org.apache.cassandra.service.ClientState;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.utils.concurrent.Future;
+import org.apache.cassandra.utils.concurrent.ImmediateFuture;
 
 /**
  * Perform a query, paging it by page of a given size.
@@ -96,6 +98,12 @@ public interface QueryPager
      * @return the page of result.
      */
     public PartitionIterator fetchPage(int pageSize, ConsistencyLevel consistency, ClientState clientState, Dispatcher.RequestTime requestTime) throws RequestValidationException, RequestExecutionException;
+
+    /** {@link #fetchPage} as a future; see {@link org.apache.cassandra.db.ReadQuery#executeAsync}. */
+    default Future<PartitionIterator> fetchPageAsync(int pageSize, ConsistencyLevel consistency, ClientState clientState, Dispatcher.RequestTime requestTime) throws RequestValidationException, RequestExecutionException
+    {
+        return ImmediateFuture.success(fetchPage(pageSize, consistency, clientState, requestTime));
+    }
 
     /**
      * Starts a new read operation.

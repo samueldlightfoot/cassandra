@@ -36,6 +36,8 @@ import org.apache.cassandra.schema.TableMetadata;
 import org.apache.cassandra.service.ClientState;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.transport.ProtocolVersion;
+import org.apache.cassandra.utils.concurrent.Future;
+import org.apache.cassandra.utils.concurrent.ImmediateFuture;
 
 abstract class AbstractQueryPager<T extends ReadQuery> implements QueryPager
 {
@@ -84,6 +86,23 @@ abstract class AbstractQueryPager<T extends ReadQuery> implements QueryPager
             return EmptyIterators.partition();
         }
         return Transformation.apply(readQuery.execute(consistency, clientState, requestTime), pager);
+    }
+
+    @Override
+    public Future<PartitionIterator> fetchPageAsync(int pageSize, ConsistencyLevel consistency, ClientState clientState, Dispatcher.RequestTime requestTime)
+    {
+        if (isExhausted())
+            return ImmediateFuture.success(EmptyIterators.partition());
+
+        pageSize = Math.min(pageSize, remaining);
+        Pager pager = new RowPager(limits.forPaging(pageSize), query.nowInSec());
+        ReadQuery readQuery = nextPageReadQuery(pageSize);
+        if (readQuery == null)
+        {
+            exhausted = true;
+            return ImmediateFuture.success(EmptyIterators.partition());
+        }
+        return readQuery.executeAsync(consistency, clientState, requestTime).map(partitions -> Transformation.apply(partitions, pager));
     }
 
     public PartitionIterator fetchPageInternal(int pageSize, ReadExecutionController executionController)

@@ -836,6 +836,13 @@ public class ConsensusRequestRouter
         }
     }
 
+    /** False when {@link #splitReadsIntoAccordAndNormal} would return every read as normal. */
+    public static boolean mayReadNonSeriallyThroughAccord(ClusterMetadata cm, TableId tableId)
+    {
+        TableMetadata tm = getTableMetadata(cm, tableId);
+        return tm != null && (tm.params.transactionalMode.nonSerialReadsThroughAccord || tm.params.transactionalMigrationFrom.nonSerialReadsThroughAccord());
+    }
+
     public static SplitReads splitReadsIntoAccordAndNormal(ClusterMetadata cm, SinglePartitionReadCommand.Group reads, ReadCoordinator coordinator, Dispatcher.RequestTime requestTime)
     {
         if (!coordinator.isEventuallyConsistent())
@@ -843,9 +850,9 @@ public class ConsensusRequestRouter
         List<SinglePartitionReadCommand> accordReads = null;
         List<SinglePartitionReadCommand> normalReads = null;
 
-        TableMetadata tm = getTableMetadata(cm, reads.queries.get(0).metadata().id);
-        if (tm == null || (!tm.params.transactionalMode.nonSerialReadsThroughAccord && !tm.params.transactionalMigrationFrom.nonSerialReadsThroughAccord()))
+        if (!mayReadNonSeriallyThroughAccord(cm, reads.queries.get(0).metadata().id))
             return new SplitReads(null, reads);
+        TableMetadata tm = getTableMetadata(cm, reads.queries.get(0).metadata().id);
 
         TransactionalMode transactionalMode = tm.params.transactionalMode;
         TransactionalMigrationFromMode transactionalMigrationFromMode = tm.params.transactionalMigrationFrom;

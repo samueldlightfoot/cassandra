@@ -67,6 +67,10 @@ public enum CassandraRelevantProperties
     ARTIFICIAL_LATENCIES_UNSAFE("cassandra.artificial_latencies_unsafe"),
     ARTIFICIAL_LATENCY_LIMIT("cassandra.artificial_latency_limit", "200ms"),
     ARTIFICIAL_LATENCY_VERBS("cassandra.artificial_latency_verbs"),
+    /** Coordinate an eligible single-partition CQL read without parking a request thread on replica responses:
+     * the read is sent from the request thread, and building the response resumes on the request pool once enough
+     * replicas answer or the deadline passes. Experimental. Read once at startup. */
+    ASYNC_COORDINATOR_READS("cassandra.tpc.async_coordinator_reads", "false"),
     ASYNC_PROFILER_ENABLED("cassandra.async_profiler.enabled", "false"),
     ASYNC_PROFILER_UNSAFE_MODE("cassandra.async_profiler.unsafe_mode", "false"),
     /** 2 ** GENSALT_LOG2_ROUNDS rounds of hashing will be performed. */
