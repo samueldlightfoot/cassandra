@@ -18,6 +18,7 @@
 
 package org.apache.cassandra.concurrent;
 
+import java.util.BitSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,6 +31,8 @@ import org.apache.cassandra.config.DatabaseDescriptor;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class ShardExecutorsTest
@@ -153,5 +156,57 @@ public class ShardExecutorsTest
         ShardExecutors.unsafeSetInstance(se);
         ShardExecutors.drainAndAwait(30, TimeUnit.SECONDS);
         ShardExecutors.unsafeSetInstance(null);
+    }
+
+    @Test
+    public void shardCpusUnsetMeansUnpinned()
+    {
+        assertNull(ShardExecutors.shardCpus("", 8));
+    }
+
+    @Test
+    public void shardCpusAssignsEachShardTheGroupContainingItsIndex()
+    {
+        BitSet[] byShard = ShardExecutors.shardCpus("0-3; 4-15 ;16-27;28-31", 34);
+
+        assertEquals(BitSet.valueOf(new long[]{ 0xFL }), byShard[0]);
+        assertSame("shards in one group share its CPU set", byShard[0], byShard[3]);
+        assertEquals(BitSet.valueOf(new long[]{ 0xFFF0L }), byShard[4]);
+        assertSame(byShard[4], byShard[15]);
+        assertEquals(16, byShard[16].nextSetBit(0));
+        assertEquals(31, byShard[31].length() - 1);
+        assertNull("shard beyond every group stays unpinned", byShard[32]);
+    }
+
+    @Test
+    public void shardCpusMapsShardsByListingPositionNotCpuId()
+    {
+        BitSet[] byShard = ShardExecutors.shardCpus("6-8;22-24", 6);
+
+        assertEquals(BitSet.valueOf(new long[]{ 0b111L << 6 }), byShard[0]);
+        assertSame(byShard[0], byShard[2]);
+        assertEquals(BitSet.valueOf(new long[]{ 0b111L << 22 }), byShard[3]);
+        assertSame(byShard[3], byShard[5]);
+    }
+
+    @Test
+    public void shardCpusAcceptsNonContiguousGroups()
+    {
+        BitSet[] byShard = ShardExecutors.shardCpus("0,2;1,3", 4);
+
+        assertEquals(BitSet.valueOf(new long[]{ 0b0101L }), byShard[1]);
+        assertEquals(BitSet.valueOf(new long[]{ 0b1010L }), byShard[2]);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shardCpusRejectsOverlappingGroups()
+    {
+        ShardExecutors.shardCpus("0-3;3-7", 8);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shardCpusRejectsReversedRange()
+    {
+        ShardExecutors.shardCpus("3-0", 8);
     }
 }

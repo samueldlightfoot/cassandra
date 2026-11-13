@@ -18,20 +18,28 @@
 
 package org.apache.cassandra.concurrent;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.google.common.annotations.VisibleForTesting;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.apache.cassandra.utils.ExecutorUtils;
 import org.apache.cassandra.utils.FBUtilities;
+import org.apache.cassandra.utils.NativeLibrary;
 
 import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.concurrent.ExecutorFactory.Global.executorFactory;
 import static org.apache.cassandra.config.CassandraRelevantProperties.MUTATION_SHARD_ROUTING;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SHARD_CPU_GROUPS;
 
 /**
  * A pool of per-shard single-writer executors that routed mutation applies land on. One
@@ -43,6 +51,8 @@ import static org.apache.cassandra.config.CassandraRelevantProperties.MUTATION_S
  */
 public final class ShardExecutors
 {
+    private static final Logger logger = LoggerFactory.getLogger(ShardExecutors.class);
+
     private static final int UNSET = -1;
 
     /** One executor per available processor, added on top of the existing request/mutation pools —
@@ -59,6 +69,20 @@ public final class ShardExecutors
         protected Integer initialValue()
         {
             return UNSET;
+        }
+    };
+
+    /** The CPUs each executor's thread is pinned to, indexed by executor; null when pinning is off. */
+    private static final BitSet[] SHARD_CPUS = shardCpus(SHARD_CPU_GROUPS.getString(), SHARD_COUNT);
+
+    /** Per thread, not per executor: idle core threads time out and are replaced, and a replacement must
+     *  pin itself again. */
+    private static final FastThreadLocal<Boolean> PINNED = new FastThreadLocal<Boolean>()
+    {
+        @Override
+        protected Boolean initialValue()
+        {
+            return false;
         }
     };
 
@@ -143,6 +167,8 @@ public final class ShardExecutors
     private static Runnable shardTagged(int shard, Runnable task)
     {
         return () -> {
+            if (SHARD_CPUS != null && !PINNED.get())
+                pin(shard);
             CURRENT_SHARD.set(shard);
             try
             {
@@ -153,6 +179,53 @@ public final class ShardExecutors
                 CURRENT_SHARD.set(UNSET);
             }
         };
+    }
+
+    private static void pin(int shard)
+    {
+        PINNED.set(true);
+        BitSet cpus = SHARD_CPUS[shard];
+        if (cpus != null && !NativeLibrary.trySetCurrentThreadAffinity(cpus))
+            logger.warn("Could not pin shard {} thread to CPUs {}; it stays unpinned", shard, cpus);
+    }
+
+    /**
+     * Parse {@code spec} ({@code ;}-separated groups of {@code ,}-separated CPUs or {@code a-b} ranges) and give
+     * executor {@code i} the group of the {@code i}-th CPU listed. Positional, not by CPU id, so a JVM confined to
+     * CPUs 22-27 still pins its executors 0-5. Executors beyond the listed CPUs stay unpinned.
+     * @return per-executor CPU sets, or null if {@code spec} is empty
+     */
+    @VisibleForTesting
+    static BitSet[] shardCpus(String spec, int shardCount)
+    {
+        if (spec == null || spec.trim().isEmpty())
+            return null;
+
+        List<BitSet> listed = new ArrayList<>();   // the group of each listed CPU, in listing order
+        BitSet seen = new BitSet();
+        for (String group : spec.split(";"))
+        {
+            BitSet cpus = new BitSet();
+            for (String item : group.split(","))
+            {
+                String[] range = item.trim().split("-");
+                int from = Integer.parseInt(range[0].trim());
+                int to = range.length == 1 ? from : Integer.parseInt(range[1].trim());
+                if (range.length > 2 || from < 0 || to < from)
+                    throw new IllegalArgumentException("Bad CPU range '" + item + "' in " + SHARD_CPU_GROUPS.getKey() + '=' + spec);
+                cpus.set(from, to + 1);
+            }
+            if (cpus.intersects(seen))
+                throw new IllegalArgumentException("CPU in more than one group in " + SHARD_CPU_GROUPS.getKey() + '=' + spec);
+            seen.or(cpus);
+            for (int cpu = cpus.nextSetBit(0); cpu >= 0; cpu = cpus.nextSetBit(cpu + 1))
+                listed.add(cpus);
+        }
+
+        BitSet[] byShard = new BitSet[shardCount];
+        for (int shard = 0; shard < Math.min(shardCount, listed.size()); shard++)
+            byShard[shard] = listed.get(shard);
+        return byShard;
     }
 
     /** Queued (not-yet-running) tasks on the executor owning {@code memtableShardId}. A cheap size read used

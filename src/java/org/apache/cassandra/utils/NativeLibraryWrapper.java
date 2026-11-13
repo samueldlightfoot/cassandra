@@ -42,4 +42,5 @@ public interface NativeLibraryWrapper
     int callClose(int fd) throws UnsatisfiedLinkError, RuntimeException;
     Pointer callStrerror(int errnum) throws UnsatisfiedLinkError, RuntimeException;
     long callGetpid() throws UnsatisfiedLinkError, RuntimeException;
+    int callSchedSetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException;
 }

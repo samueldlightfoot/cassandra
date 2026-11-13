@@ -21,6 +21,8 @@ import java.io.FileDescriptor;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.channels.FileChannel;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.jna.LastErrorException;
@@ -433,6 +435,35 @@ public final class NativeLibrary
         }
 
         return -1;
+    }
+
+    /** Glibc's {@code cpu_set_t}: 1024 CPUs. */
+    private static final int CPU_SET_LONGS = 1024 / Long.SIZE;
+
+    /**
+     * Restrict the calling thread to {@code cpus}.
+     * @return true if the affinity was set; false if unsupported (non-Linux, no JNA) or the call failed
+     */
+    public static boolean trySetCurrentThreadAffinity(BitSet cpus)
+    {
+        long[] words = cpus.toLongArray();
+        if (words.length > CPU_SET_LONGS)
+            throw new IllegalArgumentException("CPU index beyond cpu_set_t: " + cpus);
+        long[] mask = Arrays.copyOf(words, CPU_SET_LONGS);
+        try
+        {
+            // pid 0 = the calling thread, not the whole process
+            return wrappedLibrary.callSchedSetaffinity(0, (long) mask.length * Long.BYTES, mask) == 0;
+        }
+        catch (UnsatisfiedLinkError e)
+        {
+            return false;
+        }
+        catch (RuntimeException e)
+        {
+            logger.warn("Failed to set thread affinity to {}", cpus, e);
+            return false;
+        }
     }
 
     public static boolean isEnabled()

@@ -574,6 +574,12 @@ public enum CassandraRelevantProperties
      * Do not try to calculate optimal streaming candidates. This can take a lot of time in some configs specially
      * with vnodes.
      */
+    /** CPU groups to pin shard executor threads to, as {@code ;}-separated groups of {@code ,}-separated CPUs
+     * or ranges, e.g. {@code 0-3;4-15;16-27;28-31}. Shard {@code i} is pinned to the group of the {@code i}-th CPU
+     * listed, so a shard's data stays in one L3 when each group is one L3 domain. Groups must come from
+     * measurement: cloud guests can misreport their cache topology. Empty (the default) leaves threads
+     * unpinned. Linux only. Read once at startup. */
+    SHARD_CPU_GROUPS("cassandra.tpc.shard_cpu_groups", ""),
     SKIP_OPTIMAL_STREAMING_CANDIDATES_CALCULATION("cassandra.skip_optimal_streaming_candidates_calculation", "false"),
 
     SKIP_PAXOS_REPAIR_ON_TOPOLOGY_CHANGE("cassandra.skip_paxos_repair_on_topology_change"),

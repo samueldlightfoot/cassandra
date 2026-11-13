@@ -125,6 +125,12 @@ public class NativeLibraryDarwin implements NativeLibraryWrapper
         return getpid();
     }
 
+    public int callSchedSetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException
+    {
+        // sched_setaffinity is not available on Darwin/Mac
+        throw new UnsatisfiedLinkError();
+    }
+
     public boolean isAvailable()
     {
         return available;
