@@ -2,8 +2,8 @@
 
 **Status (2026-07-10): closed. Most of the original content was WRONG.** The corrected,
 canonical understanding of the tool now lives in:
-- `tasks/tpc-migration-planning/phase-4-poc/STRESS-RUNBOOK.md` — one-page how-to.
-- `tasks/tpc-migration-planning/phase-4-poc/stress-tool-behaviour.md` — mechanism + evidence.
+- `tasks/tpc/planning/phase-4-poc/STRESS-RUNBOOK.md` — one-page how-to.
+- `tasks/tpc/planning/phase-4-poc/stress-tool-behaviour.md` — mechanism + evidence.
 
 Read those, not this. This file is kept only as a record of what was chased and retracted.
 

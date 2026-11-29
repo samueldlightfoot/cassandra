@@ -3,7 +3,7 @@
 > ⛔ **SUPERSEDED / CLOSED (2026-07-10).** This plan's "client-reported throughput is ~2×
 > inflated" claim is ALSO FALSE — client output matches `nodetool` in the clean regime.
 > True: the value-gen fix is a red herring. Canonical understanding:
-> `tasks/tpc-migration-planning/phase-4-poc/{STRESS-RUNBOOK,stress-tool-behaviour}.md` and
+> `tasks/tpc/planning/phase-4-poc/{STRESS-RUNBOOK,stress-tool-behaviour}.md` and
 > the corrected `findings.md` in this dir. Do not act on the text below.
 
 **Status:** the "value-generator fix" chased in the parent session is a RED HERRING (server-side
@@ -11,7 +11,7 @@ A/B: unfixed 132k vs fixed 139k w/s = noise, not 14×). The real finding: **clie
 throughput is ~2× inflated; must measure server-side.** See findings.md TL;DR. Rig is UNFIXED/clean.
 
 ## Why this matters
-Every throughput number in `tasks/tpc-migration-planning/phase-4-poc/poc-criteria.md` §8
+Every throughput number in `tasks/tpc/planning/phase-4-poc/poc-criteria.md` §8
 (`baseline_v1`) and in the parent hurdle log A16 was **client-reported → ~2× inflated / unreliable**.
 The whole "load-gen limited to 16k, Cassandra idle" story was a measurement artifact. Server-side,
 the tool already drives ~132–140k w/s and loads Cassandra to ~61% CPU. Re-baseline from scratch
@@ -72,7 +72,7 @@ taskset -c <CLIENT_CORES> cassandra-easy-stress run KeyValue \
 
 ## Pointers
 - Full investigation + measurements: `findings.md` (this dir). The fix: `the-fix.diff`.
-- Parent hurdle log (A1–A16, incl. the A16 corrections): `../tpc-migration-planning/phase-4-poc/hurdles.md`.
+- Parent hurdle log (A1–A16, incl. the A16 corrections): `../tpc/planning/phase-4-poc/hurdles.md`.
 - Rig facts + stress-tool gotchas: memory `feedback_easy_cass_stress_scripted_run_gotchas`,
-  `feedback_easy_cass_stress_hdr_semantics`, and `../tpc-migration-planning/runbook.md`.
+  `feedback_easy_cass_stress_hdr_semantics`, and `../tpc/planning/runbook.md`.
 - Load-test probe on rig: `/data/tpc-poc/lt.sh`.

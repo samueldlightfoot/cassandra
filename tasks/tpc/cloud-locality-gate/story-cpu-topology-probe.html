@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The cache line that found four chips</title>
+<style>
+  :root{
+    --bg:#ffffff; --panel:#f6f8fa; --panel2:#eef1f5; --ink:#1f2328; --muted:#59636e;
+    --accent:#0969da; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e; --line:#d1d9e0;
+    --code:#f6f8fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:620px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:28px;line-height:1.25;margin:0 0 6px}
+  h2{font-size:21px;margin:46px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  p{margin:11px 0}
+  .sub{color:var(--muted);margin:0 0 8px}
+  code,pre{font-family:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:13px;color:var(--ink);border:1px solid var(--line)}
+  .kicker{color:var(--accent);font-weight:600;font-size:13px;letter-spacing:.06em;text-transform:uppercase}
+  .muted{color:var(--muted)}
+  .pill{font-size:12px;color:var(--muted)}
+  .buf{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:14px 0;font-family:"SF Mono",ui-monospace,monospace;font-size:12.5px;white-space:pre;overflow:auto;color:var(--ink)}
+  .buf b{color:var(--good)}
+  .drive-diagram{margin:18px 0}
+  .drive-label{font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+  .block-grid{display:grid;grid-template-columns:repeat(20,1fr);gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+  .block{aspect-ratio:1;border-radius:2px}
+  .block.c1{background:#1f6feb}
+  .block.c2{background:#d4730a}
+  .block.c3{background:#d1d9e0}
+  .block.c4{background:#8250df}
+  .block.c5{background:#1a7f37}
+  .drive-legend{display:flex;gap:16px;margin-top:8px;flex-wrap:wrap}
+  .legend-item{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
+  .legend-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0}
+  .drive-stat{font-size:13px;color:var(--muted);margin-top:6px}
+  .drive-stat b{color:var(--ink)}
+  .gc-steps{display:flex;flex-direction:column;gap:8px;margin:18px 0;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  .gc-steps-title{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .gc-step{display:flex;align-items:flex-start;gap:12px;padding:10px 12px;border-radius:6px;background:var(--bg);border:1px solid var(--line)}
+  .gc-step-num{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;margin-top:1px}
+  .gc-step-num.s1{background:rgba(31,111,235,.12);color:#1f6feb}
+  .gc-step-num.s2{background:rgba(130,80,223,.12);color:#8250df}
+  .gc-step-num.s3{background:rgba(209,115,10,.12);color:#d4730a}
+  .gc-step-num.s4{background:rgba(26,127,55,.12);color:var(--good)}
+  .gc-step-num.s5{background:rgba(207,34,46,.12);color:var(--bad)}
+  .gc-step-body{font-size:13.5px;line-height:1.45}
+  .gc-step-body strong{color:var(--ink)}
+  .gc-step-body span{color:var(--muted);font-size:12.5px;display:block;margin-top:1px}
+  .gc-arrow{text-align:center;font-size:16px;color:var(--line);line-height:1;margin:-2px 0}
+  details.check{background:#fffaeb;border:1px solid rgba(154,103,0,.35);border-left:4px solid var(--warn);border-radius:10px;padding:14px 18px;margin:18px 0}
+  details.check summary{cursor:pointer;font-weight:600;color:var(--warn);list-style:none}
+  details.check summary::before{content:"\2753  ";font-weight:400}
+  details.check summary .hint{display:block;font-weight:400;color:var(--muted);font-size:13px;margin-top:4px}
+  details.check[open] summary{margin-bottom:10px}
+  details.check .answer{border-top:1px dashed var(--line);padding-top:10px}
+  .killer{background:linear-gradient(135deg,rgba(207,34,46,.07),rgba(154,103,0,.04));border:1px solid rgba(207,34,46,.35);border-left:5px solid var(--bad);border-radius:10px;padding:18px 20px 16px;margin:24px 0;font-size:16.5px;font-weight:400;line-height:1.55}
+  .killer::before{content:"\26A1 THE KILLER";display:block;font-size:11px;letter-spacing:.14em;color:var(--bad);margin-bottom:8px;font-weight:700}
+  .killer .why{display:block;margin-top:8px;font-size:13px;font-weight:400;color:var(--muted)}
+  .formula{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 20px;margin:16px 0;text-align:center}
+  .formula .eq{font-size:20px;font-weight:600;letter-spacing:.01em;color:var(--ink)}
+  .formula .eq .op{color:var(--muted);font-weight:400;margin:0 6px}
+  .formula .caption{font-size:12px;color:var(--muted);margin-top:6px}
+  .conditions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+  .condition{padding:12px 14px;border-radius:8px;border:1px solid var(--line)}
+  .condition.low{background:#f0fff4;border-color:rgba(26,127,55,.25)}
+  .condition.high{background:#fff8f0;border-color:rgba(212,115,10,.25)}
+  .condition-label{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}
+  .condition.low .condition-label{color:var(--good)}
+  .condition.high .condition-label{color:#d4730a}
+  .condition p{margin:0;font-size:13px;line-height:1.5;color:var(--ink)}
+  .result-stat{display:flex;align-items:center;gap:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 18px;margin:16px 0}
+  .result-stat .big{font-size:28px;font-weight:700;color:var(--bad);flex-shrink:0}
+  .result-stat .detail{font-size:13px;color:var(--muted);line-height:1.5}
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  .mono{font-family:"SF Mono",ui-monospace,monospace;font-size:12.5px}
+  .tag{display:inline-block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:20px;font-weight:600;background:rgba(207,34,46,.08);color:var(--bad);border:1px solid rgba(207,34,46,.3)}
+  .tag.ok{background:rgba(26,127,55,.08);color:var(--good);border-color:rgba(26,127,55,.3)}
+  @media (max-width:520px){.conditions{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="kicker">tpc/cloud-locality-gate &middot; Phase 0 &middot; story edition</div>
+  <h1>The cache line that found four chips</h1>
+  <p class="sub">One 64-byte cache line bounces between pairs of CPUs on a rented Hetzner box. How long
+  each bounce takes reveals the chip layout the VM was hiding. Predict before you open each answer;
+  the general rule comes last. Skimming? The setup and the ⚡ boxes carry the spine.</p>
+
+  <h2>The setup</h2>
+  <ul>
+    <li><b>vCPU</b>: one CPU as the VM sees it. On Hetzner's dedicated <code>ccx</code> types each vCPU is
+      reserved for you, not shared with other tenants.</li>
+    <li><b>Cache line</b>: the 64-byte unit CPUs move between caches. To write one, a core must first
+      own it, pulling it from whichever cache holds it.</li>
+    <li><b>L3 cache</b>: the last, largest cache before RAM. A group of cores shares one. A line handed
+      between cores <i>inside</i> a group stays in that group's L3; a hand-off <i>across</i> groups must
+      cross the chip's internal fabric.</li>
+    <li><b>CCD</b> (core complex die): AMD EPYC's chiplet. On <b>Milan</b> one CCD = up to <b>8 cores
+      sharing one 32 MiB L3</b>. A bigger chip is several CCDs glued by the fabric.</li>
+    <li><b>The box</b>: Hetzner <code>ccx53</code>, 32 vCPU, AMD EPYC-Milan, 128 GB, &euro;1.03/h, region <code>hel1</code>.</li>
+  </ul>
+  <p><strong>Thread-per-core's one law: a shard only gains locality if its thread, and the data it
+  touches, stay inside one L3.</strong> So before pinning anything, we need to know where the L3
+  boundaries are.</p>
+
+  <h2>Chapter 1 &middot; The VM's description of itself</h2>
+  <p class="pill">covers: can we read the L3 layout from the OS?</p>
+
+  <p>Linux reports CPU layout through <code>lscpu</code> and the files under
+  <code>/sys/devices/system/cpu/</code>. In a VM, the hypervisor (here QEMU/KVM) writes that
+  description. The guest has no other source.</p>
+  <p>Here is what the <code>ccx53</code> said about itself:</p>
+
+  <div class="buf">Model name:          AMD EPYC-Milan Processor
+CPU(s):              32
+Thread(s) per core:  2        <span class="muted">← claims hyperthread pairs</span>
+Core(s) per socket:  16
+L3 cache:            32 MiB (1 instance)
+NUMA node(s):        1
+sysfs: all 32 vCPUs → L3 id=0, shared_cpu_list=0-31</div>
+
+  <details class="check">
+    <summary>Checkpoint 1 &mdash; Can 16 Milan cores really share one 32 MiB L3?
+      <span class="hint">Hint: how many cores fit on one Milan CCD?</span></summary>
+    <div class="answer">
+      <p><b>No.</b> A Milan CCD holds at most 8 cores and one 32 MiB L3. Sixteen cores need at least
+      two CCDs, so at least two L3s and 64 MiB of L3 in total. The VM is describing hardware that
+      doesn't exist.</p>
+      <p class="muted">A VM's topology is a story the hypervisor tells. It may be simplified to make guests
+      boot easily, not to tell them the truth.</p>
+    </div>
+  </details>
+
+  <p>For contrast, the 16-vCPU <code>ccx43</code> reported 8 cores and one 32 MiB L3. That <i>is</i>
+  exactly one Milan CCD, so it's believable. That one I took on trust; I never measured it.</p>
+
+  <div class="killer">On Hetzner Cloud, <b><code>lscpu</code> cannot tell you where the L3 boundaries
+    are</b> &mdash; the <code>ccx53</code> claims one L3 for 16 cores, which Milan can't build.
+    <span class="why">Any pinning plan built from the reported topology would pin to a fiction.</span>
+  </div>
+
+  <h2>Chapter 2 &middot; Bouncing one cache line</h2>
+  <p class="pill">covers: how to measure the real L3 layout, and what it is</p>
+
+  <p>If the OS won't tell us, the hardware can, through timing. The tool is a ping-pong test
+  (<code>c2c.c</code>, 19 lines of C). Our protagonist is a single 4-byte flag aligned to its own
+  64-byte cache line (<code>c2c.c:10</code>).</p>
+
+  <div class="gc-steps">
+    <div class="gc-steps-title">One round trip between vCPU 3 and vCPU 4</div>
+    <div class="gc-step"><div class="gc-step-num s1">1</div><div class="gc-step-body"><strong>Pin two threads</strong><span>"ping" locked to vCPU 3, "pong" to vCPU 4 (<code>pthread_setaffinity_np</code>, <code>c2c.c:11</code>)</span></div></div>
+    <div class="gc-arrow">↓</div>
+    <div class="gc-step"><div class="gc-step-num s2">2</div><div class="gc-step-body"><strong>Ping writes flag = 1</strong><span>vCPU 3 must own the line → it moves into vCPU 3's cache</span></div></div>
+    <div class="gc-arrow">↓</div>
+    <div class="gc-step"><div class="gc-step-num s3">3</div><div class="gc-step-body"><strong>Pong sees 1, writes flag = 0</strong><span>the line moves to vCPU 4 (<code>c2c.c:12</code>)</span></div></div>
+    <div class="gc-arrow">↓</div>
+    <div class="gc-step"><div class="gc-step-num s4">4</div><div class="gc-step-body"><strong>Ping sees 0 &mdash; one round trip done</strong><span>two line transfers. Repeat 20,000×, divide elapsed time by 20,000; keep the best of 3 tries (<code>c2c.c:16–18</code>)</span></div></div>
+  </div>
+
+  <p>Run that for every ordered pair of the 32 vCPUs: 992 pairs, about a minute in total. The output
+  is a 32 &times; 32 grid of nanoseconds per round trip.</p>
+
+  <details class="check">
+    <summary>Checkpoint 2 &mdash; vCPU 3&harr;4 versus vCPU 3&harr;20: same speed, or not?
+      <span class="hint">Hint: the VM says one big L3. If that were true, every pair would look alike.</span></summary>
+    <div class="answer">
+      <p><b>Not the same: ~240 ns versus ~550 ns.</b> In run 2, 3&rarr;4 took 242 ns and 4&rarr;3 took
+      229 ns. 3&rarr;20 took 513 ns and 20&rarr;3 took 592 ns. The line between 3 and 20 is
+      crossing the fabric between chiplets.</p>
+      <p class="muted">Timing reveals sharing: a slower hand-off means the two CPUs are farther apart in the cache hierarchy.</p>
+    </div>
+  </details>
+
+  <p>Sorting all 32 vCPUs by "who is fast with whom" gives four clean groups. Each square below is one vCPU:</p>
+
+  <div class="drive-diagram">
+    <div class="drive-label">ccx53 &middot; 32 vCPUs &middot; colored by measured L3 group</div>
+    <div class="block-grid" style="grid-template-columns:repeat(16,1fr)">
+      <div class="block c1"></div><div class="block c1"></div><div class="block c1"></div><div class="block c1"></div><div class="block c1"></div><div class="block c1"></div><div class="block c1"></div><div class="block c1"></div>
+      <div class="block c2"></div><div class="block c2"></div><div class="block c2"></div><div class="block c2"></div><div class="block c2"></div><div class="block c2"></div><div class="block c2"></div><div class="block c2"></div>
+      <div class="block c4"></div><div class="block c4"></div><div class="block c4"></div><div class="block c4"></div><div class="block c4"></div><div class="block c4"></div><div class="block c4"></div><div class="block c4"></div>
+      <div class="block c5"></div><div class="block c5"></div><div class="block c5"></div><div class="block c5"></div><div class="block c5"></div><div class="block c5"></div><div class="block c5"></div><div class="block c5"></div>
+    </div>
+    <div class="drive-legend">
+      <div class="legend-item"><div class="legend-swatch" style="background:#1f6feb"></div>vCPU 0–7</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#d4730a"></div>8–15</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#8250df"></div>16–23</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#1a7f37"></div>24–31</div>
+    </div>
+    <div class="drive-stat">Inside a group: median <b>~243 ns</b>, worst 344 ns. Across groups: median <b>~563 ns</b>, best ~398 ns.</div>
+  </div>
+
+  <p>One run could be luck, so I ran it three times: twice back-to-back, then again after rebooting the
+  VM. All three gave the identical four groups. The grouping is done by <code>blocks.py</code>: two vCPUs
+  are "together" if the slower direction between them is under <b>380 ns</b> (<code>blocks.py:5</code>).</p>
+  <p>That 380 is my choice, not a derived value. It sits in the empty gap between the clusters:
+  the slowest same-group pair (344 ns) and the fastest cross-group pair (~398 ns). Set it too low and one
+  group splits; set it too high and two groups merge. Either mistake would pin a shard across two L3s.
+  The margin at the top end is thin (~18 ns), but every run produced exactly 4 groups of exactly 8,
+  so no vCPU sat near the line.</p>
+
+  <div class="killer">The "one L3" <code>ccx53</code> is really <b>four chiplets of 8 vCPUs each &mdash;
+    0–7, 8–15, 16–23, 24–31</b>, and handing a line across chiplets costs 2.3&times; a hand-off within one.
+    The layout survived a reboot.
+    <span class="why">That gap is what a pinned shard thread could save. Without it, there's no locality to win.</span>
+  </div>
+
+  <h2>Chapter 3 &middot; The hyperthread claim, and what this means for the gate</h2>
+  <p class="pill">covers: can we trust the SMT pairs, and how does the gate use the map?</p>
+
+  <p>The VM also claimed "2 threads per core": vCPUs 0&amp;1, 2&amp;3 and so on would be
+  <b>hyperthread</b> siblings, two logical CPUs on one physical core sharing its L1 and L2 caches.</p>
+
+  <details class="check">
+    <summary>Checkpoint 3 &mdash; If 2&amp;3 really share a core, how should 2&harr;3 compare with 2&harr;5?
+      <span class="hint">Hint: siblings never cross even the L3; the line stays in their own L2.</span></summary>
+    <div class="answer">
+      <p><b>Real siblings would be far faster than any other pair. Here they are barely faster.</b>
+      Claimed sibling pairs have a median of 218 ns. Other same-group pairs are at 244 ns. That's about 10%
+      apart, nowhere near the gap a shared L1/L2 should produce. So the claimed pairing doesn't match the
+      hardware, and nothing here tells us which vCPUs (if any) truly share a core.</p>
+      <p class="muted">Treat each group as 8 vCPUs sharing one L3, and don't plan around hyperthread pairs.</p>
+    </div>
+  </details>
+
+  <p>One honest caveat on the numbers themselves. I haven't checked these absolute nanoseconds against
+  published bare-metal Milan figures, and running inside a VM may inflate them. The decision doesn't rely on
+  the absolute values. It relies on the <i>ratio</i> and on the groups staying stable.</p>
+
+  <p>What this means for the read-locality test:</p>
+  <ul>
+    <li><b>The <code>ccx53</code> qualifies.</b> It has 4 L3 domains, so a shard thread pinned to one group
+      keeps its cache lines in that group's 32 MiB. The <code>ccx43</code>, with one L3, has nothing to win,
+      just like the old 6-core Xeon.</li>
+    <li><b>Pin to measured groups, not reported ones.</b> Today <code>ShardExecutors</code> makes one
+      unpinned thread per vCPU (<code>ShardExecutors.java:50</code>, <code>:79</code>). The OS can move each
+      one across chiplets at will. Phase 2 adds pinning to a measured group.</li>
+    <li><b>Re-measure on every new instance.</b> The layout held across a reboot, but a different server
+      might land on different hardware. The check costs about a minute.</li>
+  </ul>
+
+  <div class="killer">The test is now possible on rented hardware, but only if <b>pinning follows the
+    ping-pong map, never <code>lscpu</code></b>.
+    <span class="why">Pin from the reported topology and the shard threads end up spread over chiplets anyway.</span>
+  </div>
+
+  <h2>The rule you just watched</h2>
+
+  <div class="formula">
+    <div class="eq">same L3 <span class="op">&hArr;</span> round trip(i, j) &lt; gap between the two clusters</div>
+    <div class="caption">On this box, the gap is 344&ndash;398 ns; the cut-off used was 380 ns, checked on every instance.</div>
+  </div>
+
+  <div class="conditions">
+    <div class="condition low">
+      <div class="condition-label">Same chiplet</div>
+      <p>The line moves within one shared 32 MiB L3. ~243 ns per round trip. A pinned shard's working set stays warm here. → <strong>locality pays</strong></p>
+    </div>
+    <div class="condition high">
+      <div class="condition-label">Different chiplets</div>
+      <p>The line crosses the internal fabric. ~563 ns per round trip. An unpinned thread that drifts here leaves its data behind. → <strong>locality lost</strong></p>
+    </div>
+  </div>
+
+  <div class="result-stat">
+    <div class="big">2.3&times;</div>
+    <div class="detail">
+      243 ns within a group vs 563 ns across groups (medians, ccx53)<br>
+      4 groups &times; 8 vCPUs, identical across 3 runs including a reboot<br>
+      <strong>Reported topology</strong> = 1 L3 and 2 threads per core; both are wrong
+    </div>
+  </div>
+
+  <table>
+    <thead><tr><th>Box</th><th>L3 layout</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">old rig (Xeon E-2276G)</td><td>1 shared L3, 6 cores</td><td><span class="tag">no locality to win</span></td></tr>
+      <tr><td class="mono">ccx43 (16 vCPU)</td><td>1 &times; 32 MiB, 8 cores (reported only; it matches one CCD)</td><td><span class="tag">no locality to win</span></td></tr>
+      <tr><td class="mono">ccx53 (32 vCPU)</td><td>4 groups of 8, measured</td><td><span class="tag ok">gate candidate</span></td></tr>
+    </tbody>
+  </table>
+
+  <p class="muted" style="margin-top:24px">Tool: <code>c2c.c</code>, <code>blocks.py</code> &middot; raw matrices: <code>data/c2c-ccx53{,-run2,-reboot}.txt</code> &middot; write-up: <code>findings.md</code> &middot; all in <code>tasks/tpc/cloud-locality-gate/</code> on branch <code>tpc-migration</code>.</p>
+
+</div>
+</body>
+</html>

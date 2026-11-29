@@ -197,7 +197,7 @@ group under a live registry the way the running node does).
 - Mistake: hit "loadgen deleted, must provision" and reported it as a BLOCKER needing the user, after
   `hcloud context list` showed no active context → I concluded "hcloud unauthed." User corrected:
   "Why is hcloud not auth'd. Instructions should be in runbook."
-- Reality: the project CLAUDE.md (`tasks/tpc-migration-planning/CLAUDE.md`) points at
+- Reality: the project CLAUDE.md (`tasks/tpc/planning/CLAUDE.md`) points at
   `~/repos/agent-common/CLAUDE.md`, whose `rig/cloud.md` documents the whole flow: token at
   `~/repos/agent-common/.secrets/hcloud.token`, used via `export HCLOUD_TOKEN=$(cat …)`. `hcloud` reads
   the env var — an empty `context list` is EXPECTED (env-var auth, not a persisted CLI context), not
