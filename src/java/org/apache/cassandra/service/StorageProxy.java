@@ -1081,12 +1081,47 @@ public class StorageProxy implements StorageProxyMBean
      * with the first typed write exception (WriteTimeout/WriteFailure/Unavailable/…). Fail-slow, to
      * match {@code mutate}'s collect-all semantics.
      *
-     * Deliberately narrower than {@code mutate}: it applies none of the coordinator metrics/hint/
-     * latency bookkeeping (the caller does), and the returned future does NOT self-complete on write
-     * timeout — a scheduled timer is added when this path is wired to the coordinator — so only a
-     * caller that enforces its own timeout may await it directly.
+     * Records the same coordinator write metrics as {@code mutate}, once the outcome is known. Narrower
+     * than {@code mutate} in two ways: no CL.ANY hint-swallow (callers keep CL.ANY synchronous), and the
+     * returned future does NOT self-complete on write timeout — a scheduled timer is added when this path
+     * is wired to the coordinator — so only a caller that enforces its own timeout may await it directly.
      */
     public static Future<Void> mutateAsync(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        Future<Void> outcome = dispatchMutations(mutations, consistencyLevel, requestTime);
+        // Registered before the caller's listener (listeners run in order), so a client never sees a
+        // write that the metrics have not yet counted.
+        if (outcome.isDone())
+            recordWriteOutcome(outcome.cause(), mutations, consistencyLevel, requestTime);
+        else
+            outcome.addListener(() -> recordWriteOutcome(outcome.cause(), mutations, consistencyLevel, requestTime));
+        return outcome;
+    }
+
+    private static void recordWriteOutcome(Throwable failure, List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        if (failure instanceof WriteFailureException)
+        {
+            writeMetrics.failures.mark();
+            writeMetricsForLevel(consistencyLevel).failures.mark();
+        }
+        else if (failure instanceof WriteTimeoutException)
+        {
+            writeMetrics.timeouts.mark();
+            writeMetricsForLevel(consistencyLevel).timeouts.mark();
+        }
+        else if (failure instanceof UnavailableException || failure instanceof OverloadedException)
+        {
+            writeMetrics.unavailables.mark();
+            writeMetricsForLevel(consistencyLevel).unavailables.mark();
+        }
+        long latency = nanoTime() - requestTime.startedAtNanos();
+        writeMetrics.addNano(latency);
+        writeMetricsForLevel(consistencyLevel).addNano(latency);
+        updateCoordinatorWriteLatencyTableMetric(mutations, latency);
+    }
+
+    private static Future<Void> dispatchMutations(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
         Tracing.trace("Determining replicas for mutation");
         final String localDataCenter = DatabaseDescriptor.getLocator().local().datacenter;
@@ -1111,9 +1146,9 @@ public class StorageProxy implements StorageProxyMBean
                     responseHandlers[i].maybeTryAdditionalReplicas(mutations.get(i), standardWritePerformer, localDataCenter);
             }
         }
-        catch (UnavailableException | OverloadedException e)
+        catch (Throwable t)
         {
-            return ImmediateFuture.failure(e);
+            return ImmediateFuture.failure(t);
         }
 
         // A single mutation — every routed single-partition write, and the common non-batch case — needs no
@@ -1501,10 +1536,10 @@ public class StorageProxy implements StorageProxyMBean
      * recursion, and the already-async Accord arm is composed via {@link IAccordResult#addCallback} rather
      * than blocking on {@code awaitAndGet()}.
      *
-     * Like {@link #mutateAsync}, it omits the {@code mutate()}-level bookkeeping (CL.ANY hint-swallow,
-     * timeout/unavailable/latency metrics) and does not self-complete on timeout. The scheduled timer added
-     * when this path is wired to the coordinator must bound the Accord arm too: {@code awaitAndGet()} forces
-     * a timeout at Accord's deadline, but {@code addCallback} only fires on real completion.
+     * Like {@link #mutateAsync}, it omits CL.ANY's hint-swallow and does not self-complete on timeout. The
+     * scheduled timer added when this path is wired to the coordinator must bound the Accord arm too:
+     * {@code awaitAndGet()} forces a timeout at Accord's deadline, but {@code addCallback} only fires on
+     * real completion.
      */
     public static Future<Void> dispatchMutationsWithRetryOnDifferentSystemAsync(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime, PreserveTimestamp preserveTimestamps)
     {

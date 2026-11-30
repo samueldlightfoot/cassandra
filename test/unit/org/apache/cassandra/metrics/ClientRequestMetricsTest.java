@@ -24,6 +24,7 @@ import com.codahale.metrics.Histogram;
 import com.datastax.driver.core.BatchStatement;
 import com.datastax.driver.core.BoundStatement;
 import com.datastax.driver.core.Cluster;
+import com.datastax.driver.core.ConsistencyLevel;
 import com.datastax.driver.core.PreparedStatement;
 import com.datastax.driver.core.Session;
 
@@ -40,7 +41,10 @@ import org.apache.cassandra.service.reads.range.RangeCommandIterator;
 import static com.datastax.driver.core.Cluster.builder;
 import static org.apache.cassandra.cql3.CQLTester.assertRowsContains;
 import static org.apache.cassandra.cql3.CQLTester.row;
+import static org.apache.cassandra.db.ConsistencyLevel.LOCAL_ONE;
+import static org.apache.cassandra.metrics.ClientRequestsMetricsHolder.writeMetricsForLevel;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.Assert.assertEquals;
 
 public class ClientRequestMetricsTest
@@ -103,6 +107,34 @@ public class ClientRequestMetricsTest
         assertEquals(0, readMetricsContainer.compareRemoteRequest());
 
         assertMetricsVirtualTable(writeMetricsContainer, readMetricsContainer);
+    }
+
+    @Test
+    public void testWriteLatency()
+    {
+        long before = writeMetrics.latency.getCount();
+        long beforeLevel = writeMetricsForLevel(LOCAL_ONE).latency.getCount();
+
+        executeWrite(3, 1, "aaaa");
+
+        assertEquals(1, writeMetrics.latency.getCount() - before);
+        assertEquals(1, writeMetricsForLevel(LOCAL_ONE).latency.getCount() - beforeLevel);
+    }
+
+    @Test
+    public void testWriteUnavailable()
+    {
+        session.execute("CREATE KEYSPACE IF NOT EXISTS junit_rf3 WITH replication = { 'class' : 'SimpleStrategy', 'replication_factor' : 3 };");
+        session.execute("CREATE TABLE IF NOT EXISTS junit_rf3.t (id int PRIMARY KEY, val text);");
+        long unavailables = writeMetrics.unavailables.getCount();
+        long latency = writeMetrics.latency.getCount();
+
+        PreparedStatement ps = session.prepare("INSERT INTO junit_rf3.t (id, val) VALUES (?, ?);");
+        assertThatThrownBy(() -> session.execute(ps.bind(1, "a").setConsistencyLevel(ConsistencyLevel.QUORUM)))
+            .hasMessageContaining("Not enough replicas available");
+
+        assertEquals(1, writeMetrics.unavailables.getCount() - unavailables);
+        assertEquals(1, writeMetrics.latency.getCount() - latency);
     }
 
     @Test
