@@ -1,0 +1,27 @@
+2026-12-01T18:33:49Z tpc-lg1 rps: ffff ffff 0000
+2026-12-01T18:33:49Z tpc-lg2 rps: ffff ffff 0000
+2026-12-01T18:33:49Z tpc-lg3 rps: ffff ffff 0000
+2026-12-01T18:33:49Z tpc-lg4 rps: ffff ffff 0000
+2026-12-01T18:33:50Z tpc-lg5 rps: ffff ffff 0000
+2026-12-01T18:33:50Z tpc-lg6 rps: ffff ffff 0000
+2026-12-01T18:33:50Z tpc-lg7 rps: ffff ffff 0000
+2026-12-01T18:33:51Z tpc-lg8 rps: ffff ffff 0000
+2026-12-01T18:34:27Z arm head seda : up pid=707039 cpus=16-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=32 cpus=32
+2026-12-01T18:34:49Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T18:36:02Z step D/top/warm R offered=190500 completed=193464 p99=1.92 cpu/op=62.6us lg=22% hk=2% steady=True ok=True invalid=[]
+2026-12-01T18:36:02Z DIAG D/top warm off=190500 done=193464 conns/proc=32 p50=0.88 p99=1.92 p999=4.0 srv_p99=0.05 cpu/op=62.6 lg=22% hk=2% invalid=[]
+2026-12-01T18:37:14Z step D/top/c1 R offered=381000 completed=386811 p99=0.71 cpu/op=29.7us lg=15% hk=5% steady=True ok=True invalid=[]
+2026-12-01T18:37:14Z DIAG D/top c1 off=381000 done=386811 conns/proc=4 p50=0.39 p99=0.71 p999=2.7 srv_p99=0.04 cpu/op=29.7 lg=15% hk=5% invalid=[]
+2026-12-01T18:38:26Z step D/top/c8 R offered=381000 completed=386959 p99=14.91 cpu/op=43.3us lg=26% hk=2% steady=True ok=False invalid=[]
+2026-12-01T18:38:26Z DIAG D/top c8 off=381000 done=386959 conns/proc=32 p50=6.34 p99=14.91 p999=20.9 srv_p99=0.05 cpu/op=43.3 lg=26% hk=2% invalid=[]
+2026-12-01T18:39:39Z step D/top/c32 R offered=381000 completed=386815 p99=237.04 cpu/op=43.6us lg=26% hk=11% steady=True ok=False invalid=[]
+2026-12-01T18:39:39Z DIAG D/top c32 off=381000 done=386815 conns/proc=128 p50=11.74 p99=237.04 p999=660.6 srv_p99=0.05 cpu/op=43.6 lg=26% hk=11% invalid=[]
+2026-12-01T18:40:12Z arm head seda : up pid=725159 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T18:40:35Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T18:41:47Z step D/low/warm R offered=145000 completed=147108 p99=899.26 cpu/op=43.2us lg=16% hk=4% steady=False ok=False invalid=[]
+2026-12-01T18:41:47Z DIAG D/low warm off=145000 done=147108 conns/proc=8 p50=0.45 p99=899.26 p999=1130.5 srv_p99=0.77 cpu/op=43.2 lg=16% hk=4% invalid=[]
+2026-12-01T18:43:00Z step D/low/c8 R offered=290000 completed=292515 p99=4.09 cpu/op=26.8us lg=20% hk=4% steady=True ok=True invalid=[]
+2026-12-01T18:43:00Z DIAG D/low c8 off=290000 done=292515 conns/proc=8 p50=0.87 p99=4.09 p999=12.2 srv_p99=0.18 cpu/op=26.8 lg=20% hk=4% invalid=[]
+2026-12-01T18:44:13Z step D/low/c32 R offered=290000 completed=292515 p99=15.36 cpu/op=26.4us lg=25% hk=3% steady=True ok=False invalid=[]
+2026-12-01T18:44:13Z DIAG D/low c32 off=290000 done=292515 conns/proc=32 p50=3.49 p99=15.36 p999=25.3 srv_p99=0.10 cpu/op=26.4 lg=25% hk=3% invalid=[]
+2026-12-01T18:44:13Z DIAG DONE

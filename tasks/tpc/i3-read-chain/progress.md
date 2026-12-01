@@ -52,3 +52,4 @@
   tpc-orch cpx22 5.222.28.203 + Hetzner key `tpc-orch`; master.sh launched 10:00Z, watchdog +15600 s (~14:20Z).
   AFTER: fetch /root/work/cassandra/tasks/i3-read-chain/results/{qn-*,ln-*} + /root/*.log, verify TEARDOWN
   VERIFIED, delete tpc-orch + key `tpc-orch`, verify.
+- 2026-11-29: config control done 10:00–12:08Z, all arms proved NTR size, teardown verified; results fetched to results/ntr-run/ (incl. old jar 6af5fcf8). Verdict → findings §8 (+ §7 corrections).

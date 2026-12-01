@@ -1,0 +1,12 @@
+#cloud-config
+package_update: true
+packages: [openjdk-17-jre-headless, sysstat, rsync, python3-venv, bc]
+write_files:
+  - path: /etc/sysctl.d/99-benchmark-rig.conf
+    content: |
+      net.core.rps_sock_flow_entries = 32768
+runcmd:
+  - [ bash, -lc, "systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer || true" ]
+  - [ bash, -lc, "sysctl --system" ]
+  - [ bash, -lc, "python3 -m venv /root/venv && /root/venv/bin/pip install -q hdrhistogram==0.10.8" ]
+  - [ bash, -lc, "echo ready > /root/READY" ]

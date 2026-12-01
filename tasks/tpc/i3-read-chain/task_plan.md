@@ -155,3 +155,5 @@ Rig, jar (md5 6af5fcf8), rates, fill and CPU method exactly as the Gate run. New
   - Below the knee (50k, 70k): R1's −4…−9% CPU/read and lower p99 must replicate vs `sync` in this session, and
     are reported against the large-pool arms too (does a bigger pool cost CPU or switches?).
   - L125k: async p99 ≤ sync + 10% in both rounds → the §7 miss was noise; otherwise a real low-load regression.
+
+- [x] Config control run 2026-11-29 → findings §8: pool size is not the cap (bigger pools worse); R1 capacity gain +14–17% (not ≥ +50%); below-knee CPU −14…−19%, p99 −50…−55%; L125k miss was noise.

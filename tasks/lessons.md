@@ -231,6 +231,76 @@ group under a live registry the way the running node does).
   (`$SSHLG "cass-stress … --duration Ns > log 2>&1" &`); never `setsid bash -c '…nested $VAR…'` — the
   nested quoting garbled `$RATE`→empty and reproduced a fake "delivered=0" anomaly.
 
+## Don't ship an unverified mechanism as half a diagnosis (2026-09-15)
+
+While explaining the CASSANDRA-21671 read-ahead leak I gave two mechanisms: map-entry
+accumulation (verified) and 256 KiB buffer stranding via an allocate-thread != close-thread
+mismatch (not verified, flagged as such). The user asked for the case. There isn't one: every
+scan-reader site creates and closes inside one task on one thread, and `clear(true)` frees
+"whatever block is in my map for this path", so even out-of-order closes on one thread balance.
+
+**Rule:** before naming a failure mechanism at all - even hedged - grep the call sites and
+establish reachability. A hedge does not make an unreachable mechanism worth stating; it just
+makes the reader do the work. State only what I can trace, and say plainly what I did not check.
+
+## Verify config defaults before reasoning from them (2026-09-16)
+
+I asserted "the chunk cache is enabled (default)" when reasoning about which code path is live.
+`file_cache_enabled` defaults to **false** in 5.0 (`conf/cassandra.yaml`,
+`CassandraRelevantProperties.FILE_CACHE_ENABLED` has no default -> `getBoolean()` returns false),
+so the chunk cache is OFF by default and the compressed read-ahead path is the default path.
+
+**Rule:** a claim of the form "X is the default" is a code lookup, not a recollection.
+
+## Trace a degradation to its startup check before calling it graceful (2026-09-19)
+
+Adding the Linux-only `sync_file_range` symbol to `NativeLibraryLinux` would have broken
+`Native.register` for that whole class on AIX/FreeBSD/Solaris, which also use it. I reported that
+as "it degrades, it does not crash", reasoning from the `try*` wrappers that swallow
+`UnsatisfiedLinkError`. Wrong: `StartupChecks.checkNativeLibraryInitialization` is in
+`DEFAULT_TESTS` and throws when `!NativeLibrary.isAvailable()`, so those platforms would have
+failed to boot. I had to correct it in the next message, and it changed the user's decision.
+
+**Rule:** when characterising how a subsystem degrades, follow the "unavailable" flag to every
+reader before describing the blast radius — a startup check turns a silent degradation into a node
+that will not start. Grep the availability accessor, do not reason from the call sites you
+happen to have open.
+
+## The plan's location for a fix may not cover the default code path (2026-09-19)
+
+The agreed plan put the post-truncate reset of the writeback positions in
+`SequentialWriter.truncate(long)`. `CompressedSequentialWriter` has its own private
+`truncate(long, long)` that calls `fchannel.truncate` directly and never routes through it — and
+compressed is the default for SSTable data, so the fix would have missed the path that matters.
+
+**Rule:** before implementing a plan item that says "hook method X", grep for every caller and
+every subclass that reimplements X. An agreed plan is a decision about intent, not a verified
+claim about the call graph.
+
+## A read-back cannot see which sync you issued (2026-09-19)
+
+For CASSANDRA-21679 I changed four writers' close paths from `fdatasync` to full `fsync` and leaned
+on the existing real-file transactional tests. Those tests assert the file's *bytes* at prepare and
+commit, which cannot distinguish `fsync` from `fdatasync` — so all four close paths could have been
+wrong and every test would still have been green. One of them was.
+
+**Rule:** when a change alters *which* call is made rather than what ends up on disk, file-level
+assertions are not coverage. Find the single funnel the calls pass through and assert on it — and
+check first whether the suite neuters the real boundary (`cassandra.skip_sync=true` makes
+`SyncUtil.force` never reach `FileChannel.force`, so a channel-level spy would pass vacuously).
+
+## Prove a new test can fail before trusting it (2026-09-19)
+
+I wrote a sync-contract test that passed first time across four writers. Passing first time is not
+evidence. Reverting each of the four close paths one at a time showed each mutation killed exactly
+the matching case, and reverting `syncDataOnlyInternal` to a full fsync killed all four.
+
+**Rule:** for any test written to lock in a behaviour that just changed, mutate the behaviour back
+and confirm the test fails. Restore the source with `cp`, never `mv` — `mv` keeps the backup's mtime,
+ant then skips the recompile, and the stale mutated class reads exactly like a flaky test.
+
+- After changing a method signature, clean build/test/classes and run `ant check` before pushing: incremental javac skips dependents, so a non-compiling override passed locally (2026-10-25).
+
 ## Never `git checkout -- <path>` in a repo holding someone's uncommitted patch (2026-11-08)
 - Mistake: to drop one experimental edit in `~/repos/cassandra-easy-stress`, ran `git checkout -- src`, which also
   wiped the uncommitted `--no-ramp` patch on the same file. Had to re-apply from memory.
@@ -281,3 +351,51 @@ group under a live registry the way the running node does).
   "no effect". Caught by reading the stress defaults before launch, then proven by per-step routing counters.
 - Rule: every arm logs the counters of the path it claims to exercise, and the run aborts or flags when they
   don't move.
+
+## Check where files already resolve before moving them (2026-11-15)
+- Asked to "move the agent notes into agent-common", I created a new `cassandra/direct-io/` dir. The notes were
+  already in `agent-common/tasks/cassandra/` through the fork's `tasks/` symlink; the user meant that tree.
+- Rule: `ls -la` the source path first. If it already resolves under the destination, say so and confirm the
+  intended spot instead of inventing a new location. Task notes go in flat `tasks/cassandra/<task-name>/`.
+
+## Chain cloud runs on the box, not from the laptop
+- A local `until ssh ...` waiter dies when the laptop sleeps. A box waiting on it to start the next step bills for nothing; this cost ~9 h idle on 2026-11-15.
+- Chain sequential matrices in one detached script on the box: `matrix A; matrix B; collect`.
+- Add a box-side failsafe so an idle box can't bill forever, e.g. `shutdown -h +N` after the last step. Note that a stopped Hetzner server still bills until it is deleted.
+
+## Dry-run a watcher's done-detection before launching
+A watcher grepped two logs in one call and took `tail -1`; the second file's lines always came last, so it never
+saw the first file's DONE line and the box idled ~30 min. Before an unattended run, feed the poll command a fake
+finished log and confirm it exits. Check each verdict line on its own, never via the tail of a merged grep.
+
+## Hetzner ubuntu-24.04 image: 1.4 GB root fs since Nov 2026
+The image now ships a 1.4 GB filesystem in its 4.5 GiB root partition. With `resize_rootfs: false`,
+cloud-init's apt update filled it and READY never appeared, so the launcher waited out its deadline.
+Keep `growpart: off` but set `resize_rootfs: true`; launchers must fail fast on `cloud-init status: error`.
+
+## 2026-11-29 — core-scaling harness dry runs (tpc/core-scaling/)
+- **Watchdogs must be cancelled on exit.** A run's "sleep N; teardown" timer outlived it and deleted the NEXT run's
+  servers (teardown matches rig names). Record the watchdog pid, kill it in every exit path; refuse concurrent runs.
+- **easy-cass-stress `--parquet`/`--csv` drop events** (4096-slot queue, one writer thread): 13–15% lost at modest
+  rates → biased latency. Use `--hdr-log` (lossless per-second HdrHistogram intervals, fork commit 44773f3).
+- **Overload throughput ≠ capacity.** Deep client queues let Cassandra batch harder: 1 vCPU did 74k/s overloaded vs
+  ~30k at p99 ≤ 10 ms. Search capacity on offered rate against the latency bound; rank configs the same way.
+- **Live JMX resize ≠ startup config** for native_transport_max_threads (−20% capacity live). Test equivalence first.
+- **Stage executors are lazy:** ReadStage/MutationStage MBeans appear only after first use — verify their config
+  after traffic, not right after start. Cassandra rejects concurrent_reads/writes < 2.
+- **The branch's async write path doesn't record ClientRequest Write latency/timeouts/failures.** Count writes at
+  the table (Table WriteLatency Count) for any cross-tree comparison.
+- **A fixed fill rate can exceed a throttled config's write capacity** → silent key loss; re-write until complete.
+- `pkill -f X` over ssh kills its own shell (cmdline contains X): use `pkill -f '[X]...'`.
+
+## 2026-11-30 — flaky uplink vs large uploads
+- On a mobile/flaky uplink SSH uploads > ~1 MB die with "message authentication code incorrect" (corruption in
+  transit); downloads are fine. Don't push big artifacts from the Mac: build them on the cloud side from a pushed
+  commit (also better provenance). Test with `head -c 4M /dev/urandom | ssh host wc -c` before blaming the rig.
+- Every measured step after a JVM restart needs the warm-up, not just the capacity search: a cold JVM offered the
+  warm capacity builds a backlog it never clears (default config read 341k vs 420k warm, p99 13 s).
+- `ssh host bash -s < script` where the script itself runs ssh: the inner ssh reads the rest of the script from
+  stdin and it never runs. Use `ssh -n` inside, or copy the script and run the file.
+- Before freezing a scaling design, measure every knob the design co-varies with the scaled variable (here:
+  connections scaled with cores) at fixed load. Compare client p99 with server p99 on the first top-point step;
+  a large gap means the bottleneck is outside the system under test.

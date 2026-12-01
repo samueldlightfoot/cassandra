@@ -130,3 +130,47 @@ Q passes at every gate step in both rounds. L passes on CPU everywhere and on p9
 p99 miss of 0.27 ms. **R1 passes on its primary cell; the non-regression cell has one marginal p99 miss.**
 Unexpected: R1 is not CPU-neutral at QUORUM below the knee (−4…−9% CPU/read, ~2 fewer thread switches/read), and
 it lifts QUORUM capacity ≥ 50% at a p99 under 20 ms. The capacity claim needs the NTR-pool-size control first.
+
+## 8. Request-pool size control (2026-11-29) — pool size is not the cap; larger pools make sync worse
+Pre-registered in task_plan "Config control". Same jar (md5 6af5fcf8, kept at `results/ntr-run/apache-cassandra-6af5fcf8.jar`),
+same rig shape (3 × ccx23, Cassandra on 3 vCPU each, ccx53 loadgen, 3 procs × 8 conns), new instances.
+Order sync, sync1024, async, sync512, sync512, async, sync1024, sync; then L 125k sync, async, async, sync.
+Every restart proved NTR MaxPoolSize = 128 / 512 / 1024 on all three nodes. Teardown verified 12:08:36Z.
+**Completed rate** = completed requests ÷ 42 s measured window (the summary's `rate` column bins by scheduled
+start and reads ≈ offered under backlog — §7 used it; see the correction below). Raw: `results/ntr-run/`.
+
+### Q — QUORUM (values r1 / r2)
+| offered | completed k/s sync · 512 · 1024 · async | p99 ms sync | p99 512 | p99 1024 | p99 async | CPU µs per completed read sync → async |
+|---|---|---|---|---|---|---|
+| 50k | 49.5 all | 8.55 / 3.73 | 9.42 / 4.74 | 8.35 / 3.95 | 3.88 / 1.82 | 155 / 151 → 132 / 123 (−15/−19%) |
+| 70k | 70.1–70.2 all | 7.11 / 5.22 | 15.6 / 4.89 | 59.1 / 12.3 | 3.12 / 2.36 | 119 / 119 → 102 / 103 (−14%) |
+| 90k | 89.4–89.6 all | 9.87 / 8.02 | 31.6 / 14.9 | 57.8 / 44.2 | 4.99 / 4.21 | 96 / – → 88 / 90 (−7%) |
+| 105k | 104.8–104.9 all | 28.0 / 14.7 | 174 / 37.0 | 84.1 / 145 | 4.84 / 5.99 | 81 / 82 → 80 / 77 |
+| 120k | 115.9/118.7 · 112.6/118.8 · 112.9/104.3 · 118.8/118.8 | 3290 / 50.9 | 4278 / 587 | 4150 / 11723 (530 errors) | 29.7 / 6.17 | 74 / 72 → 70 / 71 |
+(sync 90k r2 CPU window lost: one node probe failed, BAD_WINDOW; latency unaffected.) Pool size does not change
+CPU per read (±2% at every rate).
+
+**Capacity** (highest rate with p99 < 4 × sync's 50k p99 in both rounds; reference = mean of sync's two 50k p99s,
+6.14 ms → bound 24.6 ms): sync 90k, sync512 70k, sync1024 50k, async 105k. With each round's own reference
+(r1 34.2 ms, r2 14.9 ms): sync 105k, sync512 90k, sync1024 50k, async ≥ 120k (top rate tried). Same ordering either way.
+
+### Verdict (pre-registered rule)
+- **max(cap512, cap1024) < cap_sync → the request pool is not the cap.** Raising it from 128 to 512/1024 makes sync
+  *worse* (p99 2–8× higher at 70–105k, collapse earlier, errors at 120k): more parked threads on 3 vCPUs adds
+  scheduler contention, not capacity. The parked-thread / Little's-law explanation in §7 is refuted on this rig.
+- **The capacity gain stands as R1's, but it is smaller than §7 claimed:** +17% (90k → 105k) by the pooled bound,
+  ≥ +14% (105k → ≥ 120k) by per-round bounds — not "≥ +50%". This session's sync held to 105k where §7's sync
+  collapsed at 90k (different instances). Saturated *throughput* is nearly equal (≈ 119k both at 120k, 9 cores busy);
+  the gain is latency under load (p99 5–6 ms vs 15–28 ms at 105k; 6–30 ms vs 51–3290 ms at 120k).
+- **Below the knee R1 replicates and is larger than §7:** CPU per completed read −14…−19% at 50–70k, −7% at 90k;
+  p99 −50…−55%. Caveat (state-assessment §2.0): nodes are 68–85% busy at 50k, so part of this is spin/wake
+  overhead on oversubscribed 3-vCPU nodes, not per-read work.
+- **L 125k:** async p99 1.61 / 1.69 ms vs sync 1.66 / 1.73 ms; CPU 36.7 / 37.3 vs 37.5 / 38.1 µs → within bounds in
+  both rounds. §7's +0.27 ms miss was noise.
+
+### Corrections to §7 (from `../state-assessment/findings.md` §2.4)
+- §7's "rate" is offered, not completed. Sync at 120k completed ≈ 96k/s on that box, so "CPU/read converges at
+  saturation" compared different completed rates; and "capacity ≥ +50%" compared async's top tested rate with sync's
+  p99-defined knee. By completed throughput §7's gain was ≥ +24%; this session's latency-bounded gain is +14–17%.
+- The Little's-law estimate (128 ÷ 1.5 ms ≈ 85k/s) is per coordinator, ≈ 256k/s for the cluster, so it could not
+  explain a 90k knee — consistent with this control's result.

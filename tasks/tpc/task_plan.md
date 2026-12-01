@@ -14,16 +14,18 @@ place by measurement. PoC first, on the fork, before any CEP (`planning/phase-4-
       (`cloud-locality-gate/` §Phase 7, `write-routing-hardening/`)
 - [x] Inline reads generalise to RF=3 LOCAL_ONE (`inline-reads-rf3/`)
 - [x] **R1** — async coordinator for reads, committed `128a353692`; gate passed at QUORUM (`i3-read-chain/` §7)
-- [ ] R1 config control — sync with `native_transport_max_threads` 512/1024 (`i3-read-chain/` task_plan
-      "Config control"; run 2026-11-29)
-- [ ] Independent state-of-program assessment vs expected TPC gains (DSE 6 comparison)
+- [x] R1 config control (`i3-read-chain/` §8): pool not the cap; R1 gain is latency under load + CPU below knee, capacity +14–17%
+- [x] Independent state-of-program assessment vs DSE 6 / ANCS'19 (`state-assessment/`): not yet TPC; handoff wins rig-bound; R1 write-up overstates capacity (rate = offered)
+- [~] Core scaling 8→32 vCPU (`core-scaling/`): STOPPED 2026-12-01 before a verdict — connection-count confound
+      found (fixed total connections needed); low-point SEDA grid valid. Rerun needs a re-frozen design — gates R2
 - [ ] **R2** — suspendable local read (chunk-cache miss → continuation, small I/O pool now, io_uring later)
 - [ ] **R3** — run-to-completion on the arrival thread for anything not suspended (generalise `cql_inline_reads`)
 - [ ] **R4** *(conditional)* — data ownership / shard-aware client, only if it adds to R3
 
 ## Next action
-Finish the R1 config control and record its verdict in `i3-read-chain/findings.md` §8; then the assessment;
-then plan R2.
+User stopped the core-scaling experiment (2026-12-01) after the connection-count confound. Results and the rerun
+requirements: `core-scaling/findings.md` §Outcome. Decide whether to re-freeze a rerun (fixed total connections,
+lower-variance capacity rule) or proceed to R2 without it. Nothing is running on Hetzner.
 
 ## Standing rules
 Lessons: `../lessons.md`. Rig: `~/repos/agent-common/rig/cloud.md`. Each rig's `deploy.sh` finds the Cassandra tree

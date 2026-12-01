@@ -1,0 +1,169 @@
+2026-12-01T15:48:53Z tpc-lg1 rps: ffff ffff 0000
+2026-12-01T15:48:53Z tpc-lg2 rps: ffff ffff 0000
+2026-12-01T15:48:54Z tpc-lg3 rps: ffff ffff 0000
+2026-12-01T15:48:54Z tpc-lg4 rps: ffff ffff 0000
+2026-12-01T15:48:54Z tpc-lg5 rps: ffff ffff 0000
+2026-12-01T15:48:55Z tpc-lg6 rps: ffff ffff 0000
+2026-12-01T15:48:55Z tpc-lg7 rps: ffff ffff 0000
+2026-12-01T15:48:55Z tpc-lg8 rps: ffff ffff 0000
+2026-12-01T15:48:55Z PHASE I: seeded state, hk=0,1,2,3
+2026-12-01T15:48:56Z DRIVE DONE
+2026-12-01T15:49:26Z tpc-lg1 rps: ffff ffff 0000
+2026-12-01T15:49:26Z tpc-lg2 rps: ffff ffff 0000
+2026-12-01T15:49:26Z tpc-lg3 rps: ffff ffff 0000
+2026-12-01T15:49:27Z tpc-lg4 rps: ffff ffff 0000
+2026-12-01T15:49:27Z tpc-lg5 rps: ffff ffff 0000
+2026-12-01T15:49:27Z tpc-lg6 rps: ffff ffff 0000
+2026-12-01T15:49:27Z tpc-lg7 rps: ffff ffff 0000
+2026-12-01T15:49:28Z tpc-lg8 rps: ffff ffff 0000
+2026-12-01T15:49:28Z PHASE A
+2026-12-01T15:49:57Z arm head seda : up pid=301296 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T15:50:20Z fill R pass 1 at 150000/s: partitions=499967 sstables=0
+2026-12-01T15:51:32Z step A/low/R/default/warm R offered=181597 completed=196969 p99=3882.65 cpu/op=35.3us lg=15% hk=6% steady=False ok=False invalid=[]
+2026-12-01T15:52:45Z step A/low/R/default/o363194 R offered=363194 completed=363610 p99=10.22 cpu/op=21.9us lg=16% hk=5% steady=True ok=False invalid=[]
+2026-12-01T15:53:57Z step A/low/R/default/o290555 R offered=290555 completed=292979 p99=2.32 cpu/op=26.2us lg=19% hk=3% steady=True ok=True invalid=[]
+2026-12-01T15:55:10Z step A/low/R/default/o326875 R offered=326875 completed=329269 p99=4.38 cpu/op=23.9us lg=18% hk=7% steady=True ok=True invalid=[]
+2026-12-01T15:56:22Z step A/low/R/default/o345035 R offered=345035 completed=346238 p99=8.37 cpu/op=22.7us lg=18% hk=4% steady=True ok=True invalid=[]
+2026-12-01T15:57:34Z step A/low/R/default/o354115 R offered=354115 completed=357217 p99=8.13 cpu/op=22.2us lg=17% hk=4% steady=True ok=True invalid=[]
+2026-12-01T15:58:50Z step A/low/R/default/saturation R offered=535825 completed=440505 p99=7267.33 cpu/op=18.0us lg=20% hk=1% steady=False ok=False invalid=[]
+2026-12-01T15:58:50Z CAPACITY A/low/R/default R: 357217.1590909091 bracket=354115.0363636364-363194.9090909091 (saturated 440505.29507814324)
+2026-12-01T15:59:22Z arm head seda ntr=8 cr=32: up pid=327460 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=8 cr=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=8 cr= cw= shards=8 cpus=8
+2026-12-01T15:59:44Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T15:59:47Z fill: startup overrides confirmed {'cr': 32}
+2026-12-01T16:01:00Z step A/low/R/grid/ntr8-cr32-warm R offered=178608 completed=180708 p99=0.91 cpu/op=33.7us lg=17% hk=7% steady=True ok=True invalid=[]
+2026-12-01T16:02:12Z step A/low/R/grid/ntr8-cr32-x1.00 R offered=357217 completed=359565 p99=57.13 cpu/op=22.1us lg=19% hk=5% steady=True ok=False invalid=[]
+2026-12-01T16:03:28Z step A/low/R/grid/ntr8-cr32-x1.15 R offered=410799 completed=327362 p99=7267.33 cpu/op=23.9us lg=20% hk=4% steady=False ok=False invalid=[]
+2026-12-01T16:04:00Z arm head seda ntr=8 cr=16: up pid=335379 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=8 cr=16 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=8 cr= cw= shards=8 cpus=8
+2026-12-01T16:04:22Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T16:04:25Z fill: startup overrides confirmed {'cr': 16}
+2026-12-01T16:05:37Z step A/low/R/grid/ntr8-cr16-warm R offered=178608 completed=180712 p99=0.92 cpu/op=33.0us lg=17% hk=3% steady=True ok=True invalid=[]
+2026-12-01T16:06:49Z step A/low/R/grid/ntr8-cr16-x1.00 R offered=357217 completed=358243 p99=139.89 cpu/op=21.9us lg=18% hk=6% steady=True ok=False invalid=[]
+2026-12-01T16:08:06Z step A/low/R/grid/ntr8-cr16-x1.15 R offered=410799 completed=292840 p99=8353.61 cpu/op=26.9us lg=23% hk=5% steady=False ok=False invalid=[]
+2026-12-01T16:08:38Z arm head seda ntr=16 cr=32: up pid=343285 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=16 cr=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=16 cr= cw= shards=8 cpus=8
+2026-12-01T16:09:00Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T16:09:04Z fill: startup overrides confirmed {'cr': 32}
+2026-12-01T16:10:16Z step A/low/R/grid/ntr16-cr32-warm R offered=178608 completed=180735 p99=1.02 cpu/op=35.9us lg=17% hk=5% steady=True ok=True invalid=[]
+2026-12-01T16:11:28Z step A/low/R/grid/ntr16-cr32-x1.00 R offered=357217 completed=359437 p99=11.28 cpu/op=22.2us lg=17% hk=5% steady=True ok=False invalid=[]
+2026-12-01T16:12:44Z step A/low/R/grid/ntr16-cr32-x1.15 R offered=410799 completed=340922 p99=6846.16 cpu/op=22.9us lg=17% hk=2% steady=False ok=False invalid=[]
+2026-12-01T16:13:17Z arm head seda ntr=16 cr=16: up pid=351262 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=16 cr=16 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=16 cr= cw= shards=8 cpus=8
+2026-12-01T16:13:39Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T16:13:42Z fill: startup overrides confirmed {'cr': 16}
+2026-12-01T16:14:55Z step A/low/R/grid/ntr16-cr16-warm R offered=178608 completed=180711 p99=0.98 cpu/op=35.7us lg=17% hk=4% steady=True ok=True invalid=[]
+2026-12-01T16:16:07Z step A/low/R/grid/ntr16-cr16-x1.00 R offered=357217 completed=359321 p99=9.53 cpu/op=22.2us lg=20% hk=5% steady=True ok=True invalid=[]
+2026-12-01T16:17:22Z step A/low/R/grid/ntr16-cr16-x1.15 R offered=410799 completed=385068 p99=4162.73 cpu/op=20.3us lg=15% hk=3% steady=False ok=False invalid=[]
+2026-12-01T16:17:53Z arm head seda ntr=128 cr=32: up pid=359424 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=128 cr=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T16:18:16Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T16:18:19Z fill: startup overrides confirmed {'cr': 32}
+2026-12-01T16:19:31Z step A/low/R/grid/ntr128-cr32-warm R offered=178608 completed=180728 p99=2.95 cpu/op=37.3us lg=16% hk=6% steady=True ok=True invalid=[]
+2026-12-01T16:20:44Z step A/low/R/grid/ntr128-cr32-x1.00 R offered=357217 completed=359386 p99=7.73 cpu/op=22.2us lg=16% hk=6% steady=True ok=True invalid=[]
+2026-12-01T16:21:56Z step A/low/R/grid/ntr128-cr32-x1.15 R offered=410799 completed=413903 p99=96.81 cpu/op=19.3us lg=15% hk=4% steady=True ok=False invalid=[]
+2026-12-01T16:22:28Z arm head seda ntr=128 cr=16: up pid=371761 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=128 cr=16 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T16:22:51Z fill R pass 1 at 150000/s: partitions=500015 sstables=0
+2026-12-01T16:22:54Z fill: startup overrides confirmed {'cr': 16}
+2026-12-01T16:24:06Z step A/low/R/grid/ntr128-cr16-warm R offered=178608 completed=184273 p99=899.26 cpu/op=36.4us lg=16% hk=3% steady=False ok=False invalid=[]
+2026-12-01T16:25:23Z step A/low/R/grid/ntr128-cr16-x1.00 R offered=357217 completed=253874 p99=9602.26 cpu/op=30.8us lg=16% hk=1% steady=False ok=False invalid=[]
+2026-12-01T16:26:40Z step A/low/R/grid/ntr128-cr16-x1.15 R offered=410799 completed=251549 p99=9992.15 cpu/op=30.9us lg=20% hk=1% steady=False ok=False invalid=[]
+2026-12-01T16:27:11Z arm head seda ntr=128 cr=32: up pid=384545 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=128 cr=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T16:27:34Z fill R pass 1 at 150000/s: partitions=500011 sstables=0
+2026-12-01T16:27:38Z fill: startup overrides confirmed {'cr': 32}
+2026-12-01T16:28:50Z step A/low/R/confirm-ntr-128-cr-32/warm R offered=178608 completed=187109 p99=1554.40 cpu/op=35.9us lg=17% hk=6% steady=False ok=False invalid=[]
+2026-12-01T16:30:03Z step A/low/R/confirm-ntr-128-cr-32/o357217 R offered=357217 completed=359334 p99=5.51 cpu/op=21.9us lg=18% hk=4% steady=True ok=True invalid=[]
+2026-12-01T16:31:15Z step A/low/R/confirm-ntr-128-cr-32/o446521 R offered=446521 completed=452621 p99=30.22 cpu/op=17.7us lg=16% hk=3% steady=True ok=False invalid=[]
+2026-12-01T16:32:28Z step A/low/R/confirm-ntr-128-cr-32/o401869 R offered=401869 completed=407154 p99=8.63 cpu/op=19.6us lg=17% hk=3% steady=True ok=True invalid=[]
+2026-12-01T16:33:40Z step A/low/R/confirm-ntr-128-cr-32/o424195 R offered=424195 completed=429640 p99=12.97 cpu/op=18.6us lg=17% hk=5% steady=True ok=False invalid=[]
+2026-12-01T16:34:52Z step A/low/R/confirm-ntr-128-cr-32/o413032 R offered=413032 completed=415442 p99=9.72 cpu/op=19.2us lg=17% hk=3% steady=True ok=True invalid=[]
+2026-12-01T16:36:07Z step A/low/R/confirm-ntr-128-cr-32/saturation R offered=623163 completed=478257 p99=7791.56 cpu/op=16.6us lg=26% hk=1% steady=False ok=False invalid=[]
+2026-12-01T16:36:07Z CAPACITY A/low/R/confirm-ntr-128-cr-32 R: 415442.3181818182 bracket=413032.34019886365-424195.3764204546 (saturated 478256.76428273076)
+2026-12-01T16:36:37Z arm head seda ntr=16 cr=16: up pid=411039 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=ntr=16 cr=16 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=16 cr= cw= shards=8 cpus=8
+2026-12-01T16:37:00Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T16:37:03Z fill: startup overrides confirmed {'cr': 16}
+2026-12-01T16:38:16Z step A/low/R/confirm-ntr-2N-cr-2N/warm R offered=178608 completed=180718 p99=0.89 cpu/op=34.0us lg=18% hk=6% steady=True ok=True invalid=[]
+2026-12-01T16:39:28Z step A/low/R/confirm-ntr-2N-cr-2N/o357217 R offered=357217 completed=359352 p99=7.00 cpu/op=22.0us lg=19% hk=5% steady=True ok=True invalid=[]
+2026-12-01T16:40:45Z step A/low/R/confirm-ntr-2N-cr-2N/o446521 R offered=446521 completed=328750 p99=7869.48 cpu/op=23.8us lg=21% hk=2% steady=False ok=False invalid=[]
+2026-12-01T16:42:47Z step A/low/R/confirm-ntr-2N-cr-2N/o446521-long R offered=446521 completed=297534 p99=8270.90 cpu/op=26.4us lg=22% hk=3% steady=False ok=False invalid=[]
+2026-12-01T16:43:59Z step A/low/R/confirm-ntr-2N-cr-2N/o401869 R offered=401869 completed=405951 p99=283.54 cpu/op=19.7us lg=18% hk=3% steady=True ok=False invalid=[]
+2026-12-01T16:45:12Z step A/low/R/confirm-ntr-2N-cr-2N/o379543 R offered=379543 completed=380113 p99=759.32 cpu/op=21.0us lg=17% hk=3% steady=False ok=False invalid=[]
+2026-12-01T16:47:11Z step A/low/R/confirm-ntr-2N-cr-2N/o379543-long R offered=379543 completed=380257 p99=27.91 cpu/op=21.0us lg=17% hk=4% steady=True ok=False invalid=[]
+2026-12-01T16:48:23Z step A/low/R/confirm-ntr-2N-cr-2N/o368380 R offered=368380 completed=372447 p99=69.71 cpu/op=21.5us lg=17% hk=3% steady=True ok=False invalid=[]
+2026-12-01T16:49:40Z step A/low/R/confirm-ntr-2N-cr-2N/saturation R offered=539028 completed=302242 p99=8107.93 cpu/op=26.1us lg=28% hk=1% steady=False ok=False invalid=[]
+2026-12-01T16:49:40Z CAPACITY A/low/R/confirm-ntr-2N-cr-2N R: 359352.29545454547 bracket=357217.1590909091-368380.1953125 (saturated 302242.07977864885)
+2026-12-01T16:49:40Z BEST SEDA low R: {'capacity': 415442.3181818182, 'rule': ('ntr', '128', 'cr', '32'), 'cfg': {'ntr': 128, 'cr': 32}}
+2026-12-01T16:50:13Z arm head seda : up pid=433630 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T16:50:36Z fill W pass 1 at 150000/s: partitions=499842 sstables=0
+2026-12-01T16:51:49Z step A/low/W/default/warm W offered=59897 completed=60140 p99=0.51 cpu/op=54.4us lg=6% hk=2% steady=True ok=True invalid=[]
+2026-12-01T16:53:01Z step A/low/W/default/o119795 W offered=119795 completed=121212 p99=10.74 cpu/op=49.7us lg=14% hk=6% steady=True ok=False invalid=[]
+2026-12-01T16:54:14Z step A/low/W/default/o95836 W offered=95836 completed=96379 p99=0.83 cpu/op=50.3us lg=13% hk=2% steady=True ok=True invalid=[]
+2026-12-01T16:55:26Z step A/low/W/default/o107816 W offered=107816 completed=108123 p99=0.94 cpu/op=48.9us lg=14% hk=4% steady=True ok=True invalid=[]
+2026-12-01T16:56:39Z step A/low/W/default/o113805 W offered=113805 completed=114296 p99=2.86 cpu/op=49.6us lg=14% hk=4% steady=True ok=True invalid=[]
+2026-12-01T16:57:51Z step A/low/W/default/o116800 W offered=116800 completed=117644 p99=3.25 cpu/op=50.1us lg=13% hk=4% steady=True ok=True invalid=[]
+2026-12-01T16:59:04Z step A/low/W/default/saturation W offered=176465 completed=177424 p99=45.44 cpu/op=42.0us lg=18% hk=4% steady=True ok=False invalid=[]
+2026-12-01T16:59:04Z CAPACITY A/low/W/default W: 117643.52272727272 bracket=116800.69186046513-119795.58139534884 (saturated 177424.13937671777)
+2026-12-01T16:59:38Z arm head seda cw=8 shards=8: up pid=459935 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=8 shards=8 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=8 | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T17:00:01Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:00:05Z fill: startup overrides confirmed {'cw': 8}
+2026-12-01T17:01:17Z step A/low/W/grid/cw8-shards8-warm W offered=58821 completed=58820 p99=0.59 cpu/op=55.1us lg=6% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:02:30Z step A/low/W/grid/cw8-shards8-x1.00 W offered=117643 completed=117635 p99=9.82 cpu/op=48.9us lg=13% hk=6% steady=True ok=True invalid=[]
+2026-12-01T17:03:42Z step A/low/W/grid/cw8-shards8-x1.15 W offered=135290 completed=135608 p99=13.50 cpu/op=46.0us lg=16% hk=5% steady=True ok=False invalid=[]
+2026-12-01T17:04:13Z arm head seda cw=8 shards=32: up pid=471651 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=8 shards=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=32 | knobs ntr=128 cr= cw= shards=32 cpus=8
+2026-12-01T17:04:36Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:04:40Z fill: startup overrides confirmed {'cw': 8}
+2026-12-01T17:05:52Z step A/low/W/grid/cw8-shards32-warm W offered=58821 completed=58824 p99=0.45 cpu/op=52.2us lg=5% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:07:04Z step A/low/W/grid/cw8-shards32-x1.00 W offered=117643 completed=117649 p99=16.47 cpu/op=47.9us lg=13% hk=7% steady=True ok=False invalid=[]
+2026-12-01T17:08:16Z step A/low/W/grid/cw8-shards32-x1.15 W offered=135290 completed=135692 p99=11.28 cpu/op=43.1us lg=15% hk=4% steady=True ok=False invalid=[]
+2026-12-01T17:08:49Z arm head seda cw=32 shards=8: up pid=483276 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=32 shards=8 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=8 | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T17:09:11Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:09:15Z fill: startup overrides confirmed {'cw': 32}
+2026-12-01T17:10:27Z step A/low/W/grid/cw32-shards8-warm W offered=58821 completed=58814 p99=0.45 cpu/op=53.8us lg=6% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:11:39Z step A/low/W/grid/cw32-shards8-x1.00 W offered=117643 completed=117664 p99=6.46 cpu/op=47.9us lg=12% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:12:51Z step A/low/W/grid/cw32-shards8-x1.15 W offered=135290 completed=135568 p99=2.67 cpu/op=44.2us lg=15% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:13:22Z arm head seda cw=32 shards=32: up pid=495656 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=32 shards=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=32 | knobs ntr=128 cr= cw= shards=32 cpus=8
+2026-12-01T17:13:45Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:13:48Z fill: startup overrides confirmed {'cw': 32}
+2026-12-01T17:15:00Z step A/low/W/grid/cw32-shards32-warm W offered=58821 completed=58824 p99=0.41 cpu/op=52.4us lg=5% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:16:12Z step A/low/W/grid/cw32-shards32-x1.00 W offered=117643 completed=117628 p99=1.29 cpu/op=46.1us lg=13% hk=6% steady=True ok=True invalid=[]
+2026-12-01T17:17:24Z step A/low/W/grid/cw32-shards32-x1.15 W offered=135290 completed=135662 p99=1.14 cpu/op=41.2us lg=15% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:17:56Z arm head seda cw=64 shards=8: up pid=508042 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=64 shards=8 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=8 | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-01T17:18:18Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:18:22Z fill: startup overrides confirmed {'cw': 64}
+2026-12-01T17:19:34Z step A/low/W/grid/cw64-shards8-warm W offered=58821 completed=58824 p99=0.43 cpu/op=52.3us lg=6% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:20:46Z step A/low/W/grid/cw64-shards8-x1.00 W offered=117643 completed=117652 p99=2.41 cpu/op=47.9us lg=13% hk=5% steady=True ok=True invalid=[]
+2026-12-01T17:21:58Z step A/low/W/grid/cw64-shards8-x1.15 W offered=135290 completed=135578 p99=1.98 cpu/op=44.0us lg=16% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:22:29Z arm head seda cw=64 shards=32: up pid=521523 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=64 shards=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=32 | knobs ntr=128 cr= cw= shards=32 cpus=8
+2026-12-01T17:22:52Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:22:56Z fill: startup overrides confirmed {'cw': 64}
+2026-12-01T17:24:09Z step A/low/W/grid/cw64-shards32-warm W offered=58821 completed=58830 p99=0.40 cpu/op=51.3us lg=6% hk=3% steady=True ok=True invalid=[]
+2026-12-01T17:25:21Z step A/low/W/grid/cw64-shards32-x1.00 W offered=117643 completed=117649 p99=1.30 cpu/op=45.6us lg=12% hk=6% steady=True ok=True invalid=[]
+2026-12-01T17:26:33Z step A/low/W/grid/cw64-shards32-x1.15 W offered=135290 completed=135602 p99=1.09 cpu/op=41.7us lg=16% hk=5% steady=True ok=True invalid=[]
+2026-12-01T17:27:04Z arm head seda cw=64 shards=32: up pid=535005 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=64 shards=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=32 | knobs ntr=128 cr= cw= shards=32 cpus=8
+2026-12-01T17:27:27Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:27:31Z fill: startup overrides confirmed {'cw': 64}
+2026-12-01T17:28:43Z step A/low/W/confirm-cw-8N-shards-4N/warm W offered=58821 completed=58821 p99=0.41 cpu/op=51.6us lg=6% hk=1% steady=True ok=True invalid=[]
+2026-12-01T17:29:55Z step A/low/W/confirm-cw-8N-shards-4N/o117643 W offered=117643 completed=117642 p99=1.21 cpu/op=47.1us lg=13% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:31:07Z step A/low/W/confirm-cw-8N-shards-4N/o147054 W offered=147054 completed=147978 p99=1.54 cpu/op=40.0us lg=16% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:32:19Z step A/low/W/confirm-cw-8N-shards-4N/o183818 W offered=183818 completed=185307 p99=4.21 cpu/op=36.2us lg=18% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:33:31Z step A/low/W/confirm-cw-8N-shards-4N/o229772 W offered=229772 completed=232555 p99=29.62 cpu/op=31.6us lg=20% hk=3% steady=True ok=False invalid=[]
+2026-12-01T17:34:44Z step A/low/W/confirm-cw-8N-shards-4N/o206795 W offered=206795 completed=208890 p99=14.05 cpu/op=33.5us lg=18% hk=5% steady=True ok=False invalid=[]
+2026-12-01T17:35:56Z step A/low/W/confirm-cw-8N-shards-4N/o195306 W offered=195306 completed=198219 p99=16.47 cpu/op=34.7us lg=19% hk=5% steady=True ok=False invalid=[]
+2026-12-01T17:37:08Z step A/low/W/confirm-cw-8N-shards-4N/o189562 W offered=189562 completed=190071 p99=17.14 cpu/op=35.5us lg=19% hk=5% steady=True ok=False invalid=[]
+2026-12-01T17:38:26Z step A/low/W/confirm-cw-8N-shards-4N/saturation W offered=277960 completed=218530 p99=9992.15 cpu/op=36.1us lg=16% hk=4% steady=False ok=False invalid=[]
+2026-12-01T17:38:26Z CAPACITY A/low/W/confirm-cw-8N-shards-4N W: 185306.93181818182 bracket=183818.00426136365-189562.31689453125 (saturated 218530.38636363635)
+2026-12-01T17:39:00Z arm head seda cw=32 shards=32: up pid=571929 cpus=40-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides=cw=32 shards=32 cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false,-Dcassandra.memtable.shard.count=32 | knobs ntr=128 cr= cw= shards=32 cpus=8
+2026-12-01T17:39:23Z fill W pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:39:27Z fill: startup overrides confirmed {'cw': 32}
+2026-12-01T17:40:39Z step A/low/W/confirm-cw-32-shards-4N/warm W offered=58821 completed=58822 p99=0.45 cpu/op=57.1us lg=6% hk=2% steady=True ok=True invalid=[]
+2026-12-01T17:41:51Z step A/low/W/confirm-cw-32-shards-4N/o117643 W offered=117643 completed=117741 p99=4.05 cpu/op=50.9us lg=14% hk=6% steady=True ok=True invalid=[]
+2026-12-01T17:43:04Z step A/low/W/confirm-cw-32-shards-4N/o147054 W offered=147054 completed=148011 p99=3.45 cpu/op=42.4us lg=16% hk=4% steady=True ok=True invalid=[]
+2026-12-01T17:44:16Z step A/low/W/confirm-cw-32-shards-4N/o183818 W offered=183818 completed=185285 p99=26.29 cpu/op=38.2us lg=18% hk=5% steady=True ok=False invalid=[]
+2026-12-01T17:45:28Z step A/low/W/confirm-cw-32-shards-4N/o165436 W offered=165436 completed=166359 p99=18.56 cpu/op=40.2us lg=17% hk=4% steady=True ok=False invalid=[]
+2026-12-01T17:46:41Z step A/low/W/confirm-cw-32-shards-4N/o156245 W offered=156245 completed=156748 p99=5.51 cpu/op=42.3us lg=17% hk=6% steady=True ok=True invalid=[]
+2026-12-01T17:47:53Z step A/low/W/confirm-cw-32-shards-4N/o160840 W offered=160840 completed=162612 p99=21.12 cpu/op=41.5us lg=17% hk=4% steady=True ok=False invalid=[]
+2026-12-01T17:49:13Z step A/low/W/confirm-cw-32-shards-4N/saturation W offered=235122 completed=192291 p99=9893.22 cpu/op=40.9us lg=16% hk=4% steady=False ok=False invalid=[]
+2026-12-01T17:49:13Z CAPACITY A/low/W/confirm-cw-32-shards-4N W: 156748.19641610427 bracket=156245.30362215912-160840.7537286932 (saturated 192291.11363636365)
+2026-12-01T17:49:13Z BEST SEDA low W: {'capacity': 185306.93181818182, 'rule': ('cw', '8N', 'shards', '4N'), 'cfg': {'cw': 64, 'shards': 32}}
+2026-12-01T17:49:43Z arm head seda : up pid=602606 cpus=16-47 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=32 cpus=32
+2026-12-01T17:50:06Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-01T17:51:28Z step A/top/R/default/warm R offered=726389 completed=178853 p99=24224.86 cpu/op=166.2us lg=40% hk=2% steady=False ok=False invalid=[]
+2026-12-01T17:53:42Z step A/top/R/default/o1452779 R offered=1452779 completed=189953 p99=36428.18 cpu/op=159.7us lg=44% hk=1% steady=False ok=False invalid=[]
+2026-12-01T17:57:05Z step A/top/R/default/o1452779-long R offered=1452779 completed=241564 p99=55880.03 cpu/op=115.9us lg=44% hk=2% steady=False ok=False invalid=[]
+2026-12-01T17:58:55Z step A/top/R/default/o1162223 R offered=1162223 completed=175146 p99=32977.96 cpu/op=169.3us lg=45% hk=2% steady=False ok=False invalid=[]
+2026-12-01T18:01:57Z step A/top/R/default/o1162223-long R offered=1162223 completed=171821 p99=47183.84 cpu/op=169.2us lg=45% hk=1% steady=False ok=False invalid=[]
