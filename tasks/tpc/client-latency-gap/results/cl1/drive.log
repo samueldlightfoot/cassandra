@@ -1,0 +1,23 @@
+2026-12-02T09:49:51Z tpc-lg1 rps: ffff ffff 0000
+2026-12-02T09:49:52Z tpc-lg2 rps: ffff ffff 0000
+2026-12-02T09:49:52Z tpc-lg3 rps: ffff ffff 0000
+2026-12-02T09:49:52Z tpc-lg4 rps: ffff ffff 0000
+2026-12-02T09:49:52Z PHASE L
+2026-12-02T09:50:09Z sets {'hk': '0,1,2,3', 'low': '4,5,6,7,8,9,10,11'}
+2026-12-02T09:51:08Z arm head seda : up pid=5805 cpus=4-11 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=8 cpus=8
+2026-12-02T09:51:31Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-02T09:52:44Z step L/warm/warm48333 R offered=48333 completed=48485 p99=0.46 cpu/op=58.5us lg=11% hk=3% steady=True ok=True invalid=[]
+2026-12-02T09:53:57Z step L/warm/warm96666 R offered=96666 completed=97563 p99=0.66 cpu/op=48.1us lg=26% hk=7% steady=True ok=True invalid=[]
+2026-12-02T09:55:10Z step L/warm/warm145000 R offered=145000 completed=145457 p99=0.86 cpu/op=40.5us lg=33% hk=10% steady=True ok=True invalid=[]
+2026-12-02T09:56:23Z step L/A1 R offered=290000 completed=292560 p99=14.33 cpu/op=25.4us lg=51% hk=4% steady=True ok=False invalid=[]
+2026-12-02T09:56:23Z L A1 procs=8 conns=256: p50=4.09 p99=14.33 srv_p99=0.06 queued_p99=2.76 node_recvq=25073 lg_recvq=1098 hot_thread=5% (s0-io-3) stw=0.31%
+2026-12-02T09:57:48Z step L/B1 R offered=290000 completed=290877 p99=17.66 cpu/op=25.9us lg=74% hk=5% steady=True ok=False invalid=['loadgen busiest core 74% > 70%']
+2026-12-02T09:57:48Z L B1 procs=32 conns=256: p50=3.93 p99=17.66 srv_p99=0.07 queued_p99=3.31 node_recvq=15367 lg_recvq=6896 hot_thread=5% (s0-io-3) stw=0.51%
+2026-12-02T09:57:48Z PHASE L FAILED: stop rule: B1 invalid: ['loadgen busiest core 74% > 70%']
+Traceback (most recent call last):
+  File "/root/work/rig/drive.py", line 668, in <module>
+    PHASES[ph]()
+  File "/root/work/rig/drive.py", line 645, in phaseL
+    raise RuntimeError(f"stop rule: {why}")
+RuntimeError: stop rule: B1 invalid: ['loadgen busiest core 74% > 70%']
+

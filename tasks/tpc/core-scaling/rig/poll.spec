@@ -34,3 +34,6 @@ read_p99_us	org.apache.cassandra.metrics:type=ClientRequest,scope=Read,name=Late
 write_p99_us	org.apache.cassandra.metrics:type=ClientRequest,scope=Write,name=Latency	99thPercentile
 table_writes	org.apache.cassandra.metrics:type=Table,keyspace=cassandra_easy_stress,scope=keyvalue,name=WriteLatency	Count
 table_reads	org.apache.cassandra.metrics:type=Table,keyspace=cassandra_easy_stress,scope=keyvalue,name=ReadLatency	Count
+queued_n	org.apache.cassandra.metrics:type=Client,name=Queued	Count
+queued_p99_us	org.apache.cassandra.metrics:type=Client,name=Queued	99thPercentile
+queued_mean_us	org.apache.cassandra.metrics:type=Client,name=Queued	Mean

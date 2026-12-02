@@ -13,7 +13,7 @@ finish(){ log "teardown ($1)"; bash teardown.sh >> "$RES/teardown.log" 2>&1; log
 trap 'finish "killed"' TERM INT
 setsid nohup bash -c "echo \$\$ > $RES/watchdog.pid; sleep ${WATCHDOG:-28800}; bash $RIG/teardown.sh > $RES/watchdog.log 2>&1" > /dev/null 2>&1 < /dev/null &
 log "watchdog armed: teardown at +${WATCHDOG:-28800}s"
-log provision; SSH_KEYS="mac-ed25519 tpc-orch" bash provision.sh ${CASS_TYPE:?} ${LG_TYPE:?} ${LG_START:-2} >> "$RES/provision.log" 2>&1 || { [ $? = 2 ] && finish "provision refused"; finish "provision failed"; }
+log provision; SSH_KEYS="mac-ed25519 tpc-orch" bash provision.sh ${CASS_TYPE:?} ${LG_TYPE:?} ${LG_START:-2} >> "$RES/provision.log" 2>&1 || { rc=$?; [ $rc = 2 ] && finish "provision refused"; [ $rc = 3 ] && finish "host type not matched"; finish "provision failed"; }
 cp hosts.txt "$RES/hosts-p0.txt"
 log deploy; bash deploy.sh >> "$RES/deploy.log" 2>&1 || finish "deploy failed"
 # SEED=<earlier run>: reuse its Phase 0 results (state + manifest) and start at the next phase (PHASES must start with I).

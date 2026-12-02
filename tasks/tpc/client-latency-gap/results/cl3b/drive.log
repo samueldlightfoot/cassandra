@@ -1,0 +1,47 @@
+2026-12-02T12:03:23Z tpc-lg1 rps: ffff ffff 0000
+2026-12-02T12:03:23Z tpc-lg2 rps: ffff ffff 0000
+2026-12-02T12:03:23Z tpc-lg3 rps: ffff ffff 0000
+2026-12-02T12:03:24Z tpc-lg4 rps: ffff ffff 0000
+2026-12-02T12:03:24Z PHASE N
+2026-12-02T12:03:43Z sets {'hk': '0,1,2,3,4,5,6,7', 'low': '8,9,10,11,12,13,14,15'}
+2026-12-02T12:04:42Z arm head seda : up pid=6052 cpus=8-15 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=8 cpus=8
+2026-12-02T12:05:04Z fill R pass 1 at 150000/s: partitions=498621 sstables=0
+2026-12-02T12:06:18Z step N/warm-head-seda/warm48333 R offered=48333 completed=48487 p99=1.33 cpu/op=61.2us lg=10% hk=3% steady=True ok=True invalid=[]
+2026-12-02T12:07:31Z step N/warm-head-seda/warm96666 R offered=96666 completed=97554 p99=1.44 cpu/op=50.0us lg=24% hk=6% steady=True ok=True invalid=[]
+2026-12-02T12:08:44Z step N/warm-head-seda/warm145000 R offered=145000 completed=145443 p99=1.64 cpu/op=41.8us lg=31% hk=8% steady=True ok=True invalid=[]
+2026-12-02T12:09:58Z step N/head-seda/c64-1 R offered=220000 completed=221235 p99=1.96 cpu/op=32.6us lg=34% hk=5% steady=True ok=True invalid=[]
+2026-12-02T12:09:58Z N head/seda c64 rep1 procs=8 conns=64: p50=0.59 p99=1.96 srv_p99=0.09 node_recvq=1731 node_sendq=15721 lg_recvq=474 hot_thread=9% (s0-io-3) stw=0.17%
+2026-12-02T12:11:11Z step N/head-seda/c256-1 R offered=220000 completed=221219 p99=5.85 cpu/op=30.4us lg=46% hk=2% steady=True ok=True invalid=[]
+2026-12-02T12:11:11Z N head/seda c256 rep1 procs=8 conns=256: p50=2.34 p99=5.85 srv_p99=0.09 node_recvq=7317 node_sendq=77440 lg_recvq=586 hot_thread=4% (s0-io-4) stw=0.23%
+2026-12-02T12:12:24Z step N/head-seda/c64-2 R offered=220000 completed=221219 p99=1.76 cpu/op=32.5us lg=35% hk=5% steady=True ok=True invalid=[]
+2026-12-02T12:12:24Z N head/seda c64 rep2 procs=8 conns=64: p50=0.56 p99=1.76 srv_p99=0.10 node_recvq=1627 node_sendq=16254 lg_recvq=455 hot_thread=9% (s0-io-3) stw=0.18%
+2026-12-02T12:13:37Z step N/head-seda/c256-2 R offered=220000 completed=221204 p99=5.09 cpu/op=30.0us lg=46% hk=1% steady=True ok=True invalid=[]
+2026-12-02T12:13:37Z N head/seda c256 rep2 procs=8 conns=256: p50=2.51 p99=5.09 srv_p99=0.09 node_recvq=6729 node_sendq=94781 lg_recvq=769 hot_thread=4% (s0-io-4) stw=0.22%
+2026-12-02T12:14:41Z arm branch seda : up pid=52600 cpus=8-15 tree=/root/trees/branch | proof jar_md5=7856e26010a829527598884c8af2d552 tree=branch flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=8 cpus=8
+2026-12-02T12:15:03Z fill R pass 1 at 150000/s: partitions=498501 sstables=0
+2026-12-02T12:16:16Z step N/warm-branch-seda/warm48333 R offered=48333 completed=48481 p99=0.62 cpu/op=61.2us lg=10% hk=2% steady=True ok=True invalid=[]
+2026-12-02T12:17:29Z step N/warm-branch-seda/warm96666 R offered=96666 completed=97560 p99=0.73 cpu/op=51.0us lg=25% hk=6% steady=True ok=True invalid=[]
+2026-12-02T12:18:43Z step N/warm-branch-seda/warm145000 R offered=145000 completed=145461 p99=1.01 cpu/op=43.0us lg=33% hk=7% steady=True ok=True invalid=[]
+2026-12-02T12:19:56Z step N/branch-seda/c64-1 R offered=220000 completed=221232 p99=1.96 cpu/op=33.3us lg=36% hk=7% steady=True ok=True invalid=[]
+2026-12-02T12:19:56Z N branch/seda c64 rep1 procs=8 conns=64: p50=0.60 p99=1.96 srv_p99=0.10 node_recvq=2024 node_sendq=17321 lg_recvq=497 hot_thread=10% (s0-io-3) stw=0.19%
+2026-12-02T12:21:09Z step N/branch-seda/c256-1 R offered=220000 completed=221226 p99=5.46 cpu/op=31.1us lg=48% hk=2% steady=True ok=True invalid=[]
+2026-12-02T12:21:09Z N branch/seda c256 rep1 procs=8 conns=256: p50=2.41 p99=5.46 srv_p99=0.09 node_recvq=7335 node_sendq=85872 lg_recvq=865 hot_thread=5% (s0-io-4) stw=0.23%
+2026-12-02T12:22:22Z step N/branch-seda/c64-2 R offered=220000 completed=221215 p99=1.86 cpu/op=33.3us lg=37% hk=4% steady=True ok=True invalid=[]
+2026-12-02T12:22:22Z N branch/seda c64 rep2 procs=8 conns=64: p50=0.59 p99=1.86 srv_p99=0.10 node_recvq=2042 node_sendq=14925 lg_recvq=569 hot_thread=10% (s0-io-3) stw=0.19%
+2026-12-02T12:23:35Z step N/branch-seda/c256-2 R offered=220000 completed=221225 p99=4.89 cpu/op=31.3us lg=51% hk=2% steady=True ok=True invalid=[]
+2026-12-02T12:23:35Z N branch/seda c256 rep2 procs=8 conns=256: p50=2.04 p99=4.89 srv_p99=0.09 node_recvq=6950 node_sendq=70060 lg_recvq=785 hot_thread=5% (s0-io-3) stw=0.26%
+2026-12-02T12:24:07Z arm branch inline : up pid=98326 cpus=8-15 tree=/root/trees/branch | proof jar_md5=7856e26010a829527598884c8af2d552 tree=branch flags=inline overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=true | knobs ntr=128 cr= cw= shards=8 cpus=8
+2026-12-02T12:24:29Z fill R pass 1 at 150000/s: partitions=498604 sstables=0
+2026-12-02T12:25:42Z step N/warm-branch-inline/warm48333 R offered=48333 completed=48482 p99=1.01 cpu/op=36.7us lg=11% hk=3% steady=True ok=True invalid=[]
+2026-12-02T12:26:55Z step N/warm-branch-inline/warm96666 R offered=96666 completed=97558 p99=0.62 cpu/op=35.8us lg=25% hk=3% steady=True ok=True invalid=[]
+2026-12-02T12:28:08Z step N/warm-branch-inline/warm145000 R offered=145000 completed=145449 p99=0.73 cpu/op=32.5us lg=31% hk=6% steady=True ok=True invalid=[]
+2026-12-02T12:29:22Z step N/branch-inline/c64-1 R offered=220000 completed=221223 p99=1.07 cpu/op=27.3us lg=34% hk=5% steady=True ok=True invalid=[]
+2026-12-02T12:29:22Z N branch/inline c64 rep1 procs=8 conns=64: p50=0.40 p99=1.07 srv_p99=0.03 node_recvq=1675 node_sendq=18286 lg_recvq=649 hot_thread=10% (s0-io-3) stw=0.19%
+2026-12-02T12:30:35Z step N/branch-inline/c256-1 R offered=220000 completed=221206 p99=4.26 cpu/op=26.7us lg=48% hk=1% steady=True ok=True invalid=[]
+2026-12-02T12:30:35Z N branch/inline c256 rep1 procs=8 conns=256: p50=1.69 p99=4.26 srv_p99=0.04 node_recvq=8971 node_sendq=63970 lg_recvq=644 hot_thread=5% (s0-io-4) stw=0.24%
+2026-12-02T12:31:48Z step N/branch-inline/c64-2 R offered=220000 completed=221218 p99=1.02 cpu/op=27.5us lg=33% hk=7% steady=True ok=True invalid=[]
+2026-12-02T12:31:48Z N branch/inline c64 rep2 procs=8 conns=64: p50=0.39 p99=1.02 srv_p99=0.04 node_recvq=1384 node_sendq=19101 lg_recvq=464 hot_thread=10% (s0-io-3) stw=0.19%
+2026-12-02T12:33:01Z step N/branch-inline/c256-2 R offered=220000 completed=221206 p99=4.17 cpu/op=26.8us lg=48% hk=2% steady=True ok=True invalid=[]
+2026-12-02T12:33:01Z N branch/inline c256 rep2 procs=8 conns=256: p50=1.65 p99=4.17 srv_p99=0.04 node_recvq=9468 node_sendq=61764 lg_recvq=821 hot_thread=5% (s0-io-3) stw=0.26%
+2026-12-02T12:33:01Z PHASE N done
+2026-12-02T12:33:01Z DRIVE DONE

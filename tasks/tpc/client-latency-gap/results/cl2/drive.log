@@ -1,0 +1,37 @@
+2026-12-02T10:08:43Z tpc-lg1 rps: ffff ffff 0000
+2026-12-02T10:08:43Z tpc-lg2 rps: ffff ffff 0000
+2026-12-02T10:08:43Z tpc-lg3 rps: ffff ffff 0000
+2026-12-02T10:08:44Z tpc-lg4 rps: ffff ffff 0000
+2026-12-02T10:08:44Z PHASE M
+2026-12-02T10:08:56Z sets {'hk': '0,1,2,3', 'low': '4,5,6,7,8,9,10,11'}
+2026-12-02T10:09:54Z arm head seda : up pid=5805 cpus=4-11 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=8 cpus=8
+2026-12-02T10:10:17Z fill R pass 1 at 150000/s: partitions=500016 sstables=0
+2026-12-02T10:11:31Z step M/warm/warm48333 R offered=48333 completed=48483 p99=0.42 cpu/op=57.0us lg=12% hk=3% steady=True ok=True invalid=[]
+2026-12-02T10:12:44Z step M/warm/warm96666 R offered=96666 completed=97558 p99=0.64 cpu/op=46.5us lg=26% hk=5% steady=True ok=True invalid=[]
+2026-12-02T10:13:57Z step M/warm/warm145000 R offered=145000 completed=145458 p99=0.78 cpu/op=39.1us lg=34% hk=7% steady=True ok=True invalid=[]
+2026-12-02T10:15:10Z step M/r145k-c64-1 R offered=145000 completed=145458 p99=0.84 cpu/op=38.5us lg=34% hk=6% steady=True ok=True invalid=[]
+2026-12-02T10:15:10Z M r145k c64 rep1 procs=8 conns=64: p50=0.37 p99=0.84 srv_p99=0.04 node_recvq=375 node_sendq=13251 lg_recvq=277 hot_thread=11% (s0-io-3) stw=0.13%
+2026-12-02T10:16:23Z step M/r145k-c256-1 R offered=145000 completed=145461 p99=0.70 cpu/op=40.2us lg=37% hk=5% steady=True ok=True invalid=[]
+2026-12-02T10:16:23Z M r145k c256 rep1 procs=8 conns=256: p50=0.35 p99=0.70 srv_p99=0.04 node_recvq=719 node_sendq=29818 lg_recvq=347 hot_thread=6% (s0-io-3) stw=0.17%
+2026-12-02T10:17:36Z step M/r145k-c1024-1 R offered=145000 completed=145455 p99=0.72 cpu/op=39.2us lg=36% hk=4% steady=True ok=True invalid=[]
+2026-12-02T10:17:36Z M r145k c1024 rep1 procs=8 conns=1024: p50=0.35 p99=0.72 srv_p99=0.04 node_recvq=640 node_sendq=30505 lg_recvq=415 hot_thread=7% (s0-io-3) stw=0.16%
+2026-12-02T10:18:49Z step M/r220k-c64-1 R offered=220000 completed=221229 p99=1.11 cpu/op=30.3us lg=38% hk=7% steady=True ok=True invalid=[]
+2026-12-02T10:18:49Z M r220k c64 rep1 procs=8 conns=64: p50=0.47 p99=1.11 srv_p99=0.05 node_recvq=1256 node_sendq=16745 lg_recvq=713 hot_thread=12% (s0-io-3) stw=0.19%
+2026-12-02T10:20:02Z step M/r220k-c256-1 R offered=220000 completed=221213 p99=3.74 cpu/op=27.4us lg=51% hk=2% steady=True ok=True invalid=[]
+2026-12-02T10:20:02Z M r220k c256 rep1 procs=8 conns=256: p50=1.90 p99=3.74 srv_p99=0.06 node_recvq=5107 node_sendq=72467 lg_recvq=883 hot_thread=5% (s0-io-3) stw=0.25%
+2026-12-02T10:21:15Z step M/r220k-c1024-1 R offered=220000 completed=221227 p99=6.73 cpu/op=28.1us lg=50% hk=3% steady=True ok=True invalid=[]
+2026-12-02T10:21:15Z M r220k c1024 rep1 procs=8 conns=1024: p50=1.74 p99=6.73 srv_p99=0.06 node_recvq=6033 node_sendq=84964 lg_recvq=991 hot_thread=6% (s0-io-3) stw=0.28%
+2026-12-02T10:22:28Z step M/r145k-c64-2 R offered=145000 completed=145452 p99=0.86 cpu/op=38.9us lg=34% hk=5% steady=True ok=True invalid=[]
+2026-12-02T10:22:28Z M r145k c64 rep2 procs=8 conns=64: p50=0.38 p99=0.86 srv_p99=0.04 node_recvq=504 node_sendq=13345 lg_recvq=435 hot_thread=10% (s0-io-3) stw=0.14%
+2026-12-02T10:23:41Z step M/r145k-c256-2 R offered=145000 completed=145453 p99=0.70 cpu/op=40.3us lg=38% hk=5% steady=True ok=True invalid=[]
+2026-12-02T10:23:41Z M r145k c256 rep2 procs=8 conns=256: p50=0.35 p99=0.70 srv_p99=0.04 node_recvq=690 node_sendq=29324 lg_recvq=409 hot_thread=6% (s0-io-3) stw=0.16%
+2026-12-02T10:24:55Z step M/r145k-c1024-2 R offered=145000 completed=145453 p99=0.72 cpu/op=39.4us lg=36% hk=4% steady=True ok=True invalid=[]
+2026-12-02T10:24:55Z M r145k c1024 rep2 procs=8 conns=1024: p50=0.35 p99=0.72 srv_p99=0.04 node_recvq=683 node_sendq=30819 lg_recvq=535 hot_thread=6% (s0-io-3) stw=0.16%
+2026-12-02T10:26:08Z step M/r220k-c64-2 R offered=220000 completed=221233 p99=1.06 cpu/op=30.5us lg=38% hk=8% steady=True ok=True invalid=[]
+2026-12-02T10:26:08Z M r220k c64 rep2 procs=8 conns=64: p50=0.46 p99=1.06 srv_p99=0.06 node_recvq=1168 node_sendq=16543 lg_recvq=488 hot_thread=11% (s0-io-3) stw=0.18%
+2026-12-02T10:27:21Z step M/r220k-c256-2 R offered=220000 completed=221215 p99=3.85 cpu/op=27.4us lg=52% hk=5% steady=True ok=True invalid=[]
+2026-12-02T10:27:21Z M r220k c256 rep2 procs=8 conns=256: p50=1.83 p99=3.85 srv_p99=0.06 node_recvq=4657 node_sendq=70572 lg_recvq=898 hot_thread=5% (s0-io-4) stw=0.25%
+2026-12-02T10:28:34Z step M/r220k-c1024-2 R offered=220000 completed=221223 p99=4.17 cpu/op=28.2us lg=51% hk=3% steady=True ok=True invalid=[]
+2026-12-02T10:28:34Z M r220k c1024 rep2 procs=8 conns=1024: p50=1.62 p99=4.17 srv_p99=0.06 node_recvq=6110 node_sendq=81200 lg_recvq=1014 hot_thread=6% (s0-io-3) stw=0.28%
+2026-12-02T10:28:34Z PHASE M done
+2026-12-02T10:28:34Z DRIVE DONE

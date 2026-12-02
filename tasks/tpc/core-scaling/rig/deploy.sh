@@ -10,8 +10,9 @@ priv(){ awk -v n=$1 '$1==n{sub("private=","",$3);print $3}' "$HERE/hosts.txt"; }
 retry(){ for i in 1 2 3 4 5 6; do "$@" && return 0; echo "retry $i: $*" >&2; sleep 5; done; return 1; }
 want(){ awk -v k=$1 '$1==k{print $2}' "$W/jars.md5"; }
 N=$(pub tpc-cass); NP=$(priv tpc-cass)
-ssh $SSHO root@$N "mkdir -p /root/trees/head /root/trees/base /root/trees/branch /root/rig" || exit 1
-for t in head base branch; do
+TREES=${TREES:-head base branch}
+ssh $SSHO root@$N "mkdir -p /root/rig $(for t in $TREES; do printf ' /root/trees/%s' $t; done)" || exit 1
+for t in $TREES; do
   retry rsync -az --delete --timeout=120 -e "ssh $SSHO" --exclude='data/' --exclude='logs/' "$W/trees/$t/" root@$N:/root/trees/$t/ || exit 1
   got=$(ssh $SSHO root@$N "sync; md5sum /root/trees/$t/build/apache-cassandra-*-SNAPSHOT.jar | cut -c1-32")
   [ "$got" = "$(want $t)" ] || { echo "$t jar md5 $got != $(want $t)"; exit 1; }
@@ -23,6 +24,6 @@ for lg in $(awk '/^tpc-lg/{print $1}' "$HERE/hosts.txt"); do
   H=$(pub $lg)
   retry rsync -a --checksum --timeout=120 -e "ssh $SSHO" "$W/ecs-all.jar" "$HERE/lgstep.sh" "$HERE/hlog_reduce.py" root@$H:/root/ || exit 1
   [ "$(ssh $SSHO root@$H 'sync; md5sum /root/ecs-all.jar | cut -c1-32')" = "$(want stress)" ] || { echo "$lg stress jar md5 mismatch"; exit 1; }
-  ssh $SSHO root@$H 'printf "#!/bin/sh\nexec java -jar /root/ecs-all.jar \"\$@\"\n" > /usr/local/bin/cassandra-easy-stress && chmod +x /usr/local/bin/cassandra-easy-stress /root/lgstep.sh; echo '$lg' ready' || exit 1
+  ssh $SSHO root@$H 'printf "#!/bin/sh\nexec java \$STRESS_JVM_OPTS -jar /root/ecs-all.jar \"\$@\"\n" > /usr/local/bin/cassandra-easy-stress && chmod +x /usr/local/bin/cassandra-easy-stress /root/lgstep.sh; echo '$lg' ready' || exit 1
 done
 echo "deployed node=$N"

@@ -1,6 +1,6 @@
 #cloud-config
 package_update: true
-packages: [openjdk-17-jdk-headless, sysstat, numactl, gcc, jq, rsync, python3]
+packages: [openjdk-17-jdk-headless, sysstat, numactl, gcc, jq, rsync, python3, tcpdump]
 write_files:
   - path: /etc/sysctl.d/99-benchmark-rig.conf
     content: |

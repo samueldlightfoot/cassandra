@@ -409,3 +409,18 @@ overloaded a cold JVM. All within our control.
 
 **Rule:** "variance" is a conclusion, not an observation. Before calling a spread noise, tabulate every step at that
 config (rate, p99, server p99, GC, queue, steal, order) and name what differs; call it noise only when nothing does.
+
+## Cassandra JMX timers are decaying reservoirs, not per-step measurements (2026-12-02)
+
+`Client/Queued` p99/mean read per step carried samples from minutes earlier (mean 337 ms during a 48k/s step after a
+fill; 4.7 ms at 290k while Little's law on the NTR pending count gave 0.2 ms). **Rule:** per-step numbers come from
+counters (Count deltas, pending/active gauges + Little's law) or from client histograms; a Timer's percentile or
+mean is only a sanity check, never a step result.
+
+## Same cloud instance type can be a different host; and diagnostics can be the perturbation (2026-12-02)
+
+cl3's ccx43 drew a different EPYC-Milan host (BogoMIPS 4792.8, `erms fsrm`) than every earlier run (4393.8):
++17% CPU per read, so the pre-registered 220k point was saturated and the baseline gate stopped the run. The same run
+showed `ss -tin` (per-socket TCP info) causing a 63 ms p99 second. **Rules:** compare host fingerprints (BogoMIPS,
+CPU flags) before trusting a cross-run comparison; any diagnostic that walks every socket or thread runs outside the
+measured window, and a new instrument's first run is checked second-by-second against the step's timeline.

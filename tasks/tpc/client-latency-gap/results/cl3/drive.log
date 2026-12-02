@@ -1,0 +1,21 @@
+2026-12-02T10:43:52Z tpc-lg1 rps: ffff ffff 0000
+2026-12-02T10:43:52Z tpc-lg2 rps: ffff ffff 0000
+2026-12-02T10:43:52Z tpc-lg3 rps: ffff ffff 0000
+2026-12-02T10:43:53Z tpc-lg4 rps: ffff ffff 0000
+2026-12-02T10:43:53Z PHASE N
+2026-12-02T10:44:26Z sets {'hk': '0,1', 'low': '2,3,4,5,6,7,8,9'}
+2026-12-02T10:45:29Z arm head seda : up pid=7507 cpus=2-9 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=8 cpus=8
+2026-12-02T10:45:53Z fill R pass 1 at 150000/s: partitions=498466 sstables=0
+2026-12-02T10:47:07Z step N/warm-head-seda/warm48333 R offered=48333 completed=48487 p99=0.75 cpu/op=89.3us lg=30% hk=8% steady=True ok=True invalid=[]
+2026-12-02T10:48:21Z step N/warm-head-seda/warm96666 R offered=96666 completed=97588 p99=1.33 cpu/op=66.6us lg=33% hk=13% steady=True ok=True invalid=[]
+2026-12-02T10:49:35Z step N/warm-head-seda/warm145000 R offered=145000 completed=145432 p99=2.19 cpu/op=50.5us lg=43% hk=13% steady=True ok=True invalid=[]
+2026-12-02T10:50:49Z step N/head-seda/c64-1 R offered=220000 completed=221280 p99=6.27 cpu/op=35.6us lg=38% hk=14% steady=True ok=True invalid=[]
+2026-12-02T10:50:49Z N head/seda c64 rep1 procs=8 conns=64: p50=1.26 p99=6.27 srv_p99=0.18 node_recvq=5818 node_sendq=21089 lg_recvq=647 hot_thread=13% (s0-io-5) stw=0.20%
+2026-12-02T10:50:49Z PHASE N FAILED: stop rule: baseline differs: c64 p99 6.27 ms > 2 ms
+Traceback (most recent call last):
+  File "/root/work/rig/drive.py", line 746, in <module>
+    PHASES[ph]()
+  File "/root/work/rig/drive.py", line 723, in phaseN
+    raise RuntimeError(f"stop rule: {why}")
+RuntimeError: stop rule: baseline differs: c64 p99 6.27 ms > 2 ms
+

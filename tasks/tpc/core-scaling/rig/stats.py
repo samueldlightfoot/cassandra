@@ -102,6 +102,112 @@ def thread_pools(start, end):
     return {k: v / 100.0 for k, v in sorted(fam.items(), key=lambda kv: -kv[1]) if v > 0}
 
 
+# ---- where the client-side time goes (client-latency-gap) ------------------------------------------------------------
+
+def ss_summary(paths):
+    """Per-second rows "ts sockets sum_recvq max_recvq sum_sendq max_sendq" from one or more hosts -> mean of the
+    summed queues (bytes, all hosts together) and the largest single-socket queue seen."""
+    tot_r = tot_s = 0.0; mr = ms = 0; found = False
+    for p in paths:
+        rows = [list(map(float, l.split())) for l in open(p) if len(l.split()) == 6]
+        if not rows: continue
+        found = True
+        tot_r += statistics.mean(r[2] for r in rows); tot_s += statistics.mean(r[4] for r in rows)
+        mr = max(mr, max(r[3] for r in rows)); ms = max(ms, max(r[5] for r in rows))
+    if not found: return {}
+    return {"recvq_mean": tot_r, "recvq_max": mr, "sendq_mean": tot_s, "sendq_max": ms}
+
+
+def thread_snap(path):
+    lines = open(path).read().splitlines()
+    ts = int(lines[0].split()[1])
+    d = {}
+    for l in lines[1:]:
+        f = l.split()
+        if len(f) == 4: d[f[0]] = (f[1], int(f[2]) + int(f[3]))
+    return ts, d
+
+
+def hottest_threads(t0, t1, n=5):
+    """[(comm, % of one CPU)] for the busiest threads of one process between two snapshots."""
+    (a_ts, a), (b_ts, b) = thread_snap(t0), thread_snap(t1)
+    dt = max((b_ts - a_ts) / 1000, 1e-3)
+    busy = [(comm, (t - a.get(tid, (comm, 0))[1]) / dt) for tid, (comm, t) in b.items()]   # ticks/s = % of a CPU; new threads count from 0
+    return sorted(busy, key=lambda x: -x[1])[:n]
+
+
+SP_NEW = re.compile(r"^\[([\d.]+)s\].*Safepoint .*Total: (\d+) ns")
+SP_OLD = re.compile(r"^\[([\d.]+)s\].*Total time for which application threads were stopped: ([\d.]+) seconds")
+
+
+def stw(path, t0, t1):
+    """Stop-the-world time inside [t0, t1] s of JVM uptime: (fraction of the window, longest pause in ms)."""
+    tot = longest = 0.0
+    for l in open(path, errors="replace"):
+        m = SP_NEW.match(l)
+        sec = int(m.group(2)) / 1e9 if m else None
+        if not m:
+            m = SP_OLD.match(l)
+            sec = float(m.group(2)) if m else None
+        if m and t0 <= float(m.group(1)) <= t1:
+            tot += sec; longest = max(longest, sec)
+    return tot / max(t1 - t0, 1e-3), longest * 1000
+
+
+def client_internals(step_dir, settle, dur):
+    out = {}
+    ss = ss_summary(glob.glob(f"{step_dir}/lg*/*.ss"))
+    out.update({f"lg_{k}": v for k, v in ss.items()})
+    hot = []
+    for t0 in glob.glob(f"{step_dir}/lg*/*_[0-9]*.t0"):
+        t1 = t0[:-1] + "1"
+        if os.path.exists(t1):
+            top = hottest_threads(t0, t1)
+            if top: hot.append((top[0][1], top[0][0], top))
+    if hot:
+        pct, name, top = max(hot)
+        out.update(lg_hot_thread_pct=pct, lg_hot_thread=name, lg_hot_threads=[(c, round(p)) for c, p in top])
+    st = [stw(p, settle, dur) for p in glob.glob(f"{step_dir}/lg*/*_[0-9]*.gc")]
+    if st:
+        out.update(lg_stw_frac_max=max(f for f, _ in st), lg_stw_longest_ms=max(m for _, m in st))
+    return out
+
+
+# ---- scheduler and TCP counters (client-latency-gap cl3) -----------------------------------------------------------
+
+def sched_families(start, end, window_s):
+    """Per thread family: run-queue wait per timeslice (us) and total run-queue wait (CPU-equivalents)."""
+    def load(p):
+        d = {}
+        for l in open(p):
+            f = l.split()
+            if len(f) == 5: d[f[0]] = (f[1], int(f[3]), int(f[4]))
+        return d
+    a, b = load(start), load(end)
+    fam = {}
+    for tid, (comm, w, n) in b.items():
+        w0, n0 = a.get(tid, (comm, 0, 0))[1:]
+        x = fam.setdefault(re.sub(r"[-:_#]?\d+$", "", comm), [0, 0])
+        x[0] += w - w0; x[1] += n - n0
+    return {k: {"wait_us_per_slice": v[0] / v[1] / 1000 if v[1] else 0.0, "wait_cores": v[0] / 1e9 / window_s}
+            for k, v in fam.items() if v[1] > 0}
+
+
+NSTAT_KEYS = ("TcpInSegs", "TcpOutSegs", "TcpExtDelayedACKs", "TcpExtDelayedACKLocked", "TcpExtTCPAutoCorking",
+              "TcpExtTCPPureAcks", "TcpExtTCPHPAcks", "TcpRetransSegs", "TcpExtTCPBacklogCoalesce")
+
+
+def nstat_delta(a, b):
+    def load(p):
+        d = {}
+        for l in open(p):
+            f = l.split()
+            if len(f) >= 2 and f[1].isdigit(): d[f[0]] = int(f[1])
+        return d
+    x, y = load(a), load(b)
+    return {k: y.get(k, 0) - x.get(k, 0) for k in NSTAT_KEYS}
+
+
 # ---- one step ----------------------------------------------------------------------------------------------------
 
 def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
@@ -126,6 +232,8 @@ def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
         for k, v in m["failures"].items():
             s["failure_reasons"][k] = s["failure_reasons"].get(k, 0) + v
     s["procs"] = len(js)
+    started = len(glob.glob(f"{step_dir}/lg*/*_[0-9]*.log"))
+    if started > len(js): inv.append(f"{started - len(js)} of {started} stress processes have no result")
     t0 = max(m["t0_ms"] for m in meta) + meta[0]["settle"] * 1000
     t1 = min(m["t0_ms"] for m in meta) + meta[0]["dur"] * 1000
 
@@ -137,6 +245,7 @@ def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
             lgb.append({"max_core_busy": max(v["busy"] for v in per), "steal": max(v["steal"] for v in per)})
     s["lg_max_core_busy"] = max((x["max_core_busy"] for x in lgb), default=float("nan"))
     s["lg_steal"] = max((x["steal"] for x in lgb), default=float("nan"))
+    s.update(client_internals(step_dir, meta[0]["settle"], meta[0]["dur"]))
 
     # server: completed count from ClientRequest timers over the client's measured window (node clock)
     rows = read_poll(poll_path)
@@ -165,6 +274,11 @@ def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
               "memtable_switch", "compactions_done", "misrouted_puts"):
         s[k] = delta(w, k)
     s["live_sstables"] = w[-1]["live_sstables"]
+    if "queued_n" in w[-1]:   # NTR queue time (decode -> start); outside the coordinator latency timer
+        s["queued_p99_ms"] = w[-1]["queued_p99_us"] / 1000
+        s["queued_mean_ms"] = w[-1]["queued_mean_us"] / 1000
+    nss = ss_summary([f"{step_dir}/node/ss.txt"]) if os.path.exists(f"{step_dir}/node/ss.txt") else {}
+    s.update({f"node_{k}": v for k, v in nss.items()})
     for k in ("ntr_max", "read_max", "mut_max", "shard_count"):
         s[k] = w[-1][k]
     s["ntr_pending_max"] = max(r["ntr_pending"] for r in w)
@@ -187,6 +301,20 @@ def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
         s["hk_soft_max"] = max((v["soft"] for c, v in rows.items() if c != "all" and int(c) in hs), default=float("nan"))
         s["node_steal"] = max((v["steal"] for c, v in rows.items() if c != "all"), default=float("nan"))
         s["cpuset_busy_mean"] = statistics.mean([v["busy"] for c, v in rows.items() if c != "all" and int(c) in cs] or [float("nan")])
+    if os.path.exists(f"{step_dir}/node/start.sched"):
+        tw = (int(open(f"{step_dir}/node/end.ts").read()) - int(open(f"{step_dir}/node/start.ts").read())) / 1000
+        s["sched"] = sched_families(f"{step_dir}/node/start.sched", f"{step_dir}/node/end.sched", max(tw, 1))
+    if os.path.exists(f"{step_dir}/node/start.nstat"):
+        tw = (int(open(f"{step_dir}/node/end.ts").read()) - int(open(f"{step_dir}/node/start.ts").read())) / 1000
+        d = nstat_delta(f"{step_dir}/node/start.nstat", f"{step_dir}/node/end.nstat")
+        s["node_tcp_per_op"] = {k: v / (s["completed"] * tw) for k, v in d.items()} if s["completed"] else {}
+    lg_n = [(p, p[:-1] + "1") for p in glob.glob(f"{step_dir}/lg*/*.nstat0") if os.path.exists(p[:-1] + "1")]
+    if lg_n:
+        tot = {}
+        for a, b in lg_n:
+            for k, v in nstat_delta(a, b).items(): tot[k] = tot.get(k, 0) + v
+        lw = meta[0]["dur"] - meta[0]["settle"] - 3
+        s["lg_tcp_per_op"] = {k: v / (s["completed"] * lw) for k, v in tot.items()} if s["completed"] else {}
     if os.path.exists(f"{step_dir}/node/start.tasks"):
         tw = (int(open(f"{step_dir}/node/end.ts").read()) - int(open(f"{step_dir}/node/start.ts").read())) / 1000
         s["thread_cores"] = {k: v / max(tw, 1) for k, v in list(thread_pools(f"{step_dir}/node/start.tasks", f"{step_dir}/node/end.tasks").items())[:12]}

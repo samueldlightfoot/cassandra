@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs ON the orchestrator. Drives the core-scaling phases (core-scaling/task_plan.md, pre-registered 2026-11-29).
 
-Usage: drive.py <run dir> <phase...>      phases: 0 A B C   (D = re-run 0 + B headline on a fresh node)
+Usage: drive.py <run dir> <phase...>      phases: 0 A B C, or L / M / N alone (client-latency-gap)
 Env:   DRY=1 (tiny rig: fixed cpusets from DRY_SETS, tiny rates), REDUCED_B=1 (set by the after-A gate)
 
 Every step's raw artefacts land in <run dir>/<cell>/<step>/; every summary and cell result is appended to
@@ -173,11 +173,11 @@ def fill(mode):
 
 STEP_N = [0]
 PHASE = ["s"]   # step tags carry the phase, so they never repeat within a run
-def step(cell, label, mode, offered, meas=MEAS, settle=SETTLE, conns_per_vcpu=CONNS_PER_VCPU, sampler=True, procs=None):
+def step(cell, label, mode, offered, meas=MEAS, settle=SETTLE, conns_per_vcpu=CONNS_PER_VCPU, sampler=True, procs=None, conns=None):
     st = state(); cpuset, hk = st["cpuset"], st["hk"]
     L_ = lgs(); offered = int(offered)
     P = procs or max(1, min(st.get("max_procs", 4), math.ceil(offered / len(L_) / PROC_CAP[mode])))
-    conns = max(1, round(conns_per_vcpu * len(stats.cpus(cpuset)) / (len(L_) * P)))
+    conns = conns or max(1, round(conns_per_vcpu * len(stats.cpus(cpuset)) / (len(L_) * P)))
     each = max(1, offered // (len(L_) * P))
     STEP_N[0] += 1
     tag = f"{PHASE[0]}{STEP_N[0]:04d}"
@@ -275,6 +275,20 @@ def c2c_groups(txt):
 def spec(cs): return ",".join(map(str, sorted(cs)))
 
 
+def l3_groups():
+    """CPU groups sharing an L3, from c2c ping-pong. Noise can merge or split a group (overlapping "groups"): accept
+    only two consecutive runs that agree and partition the CPUs. Raw matrices are all kept."""
+    runs = []
+    for i in range(4):
+        t = node("cd /root/rig && ./c2c", timeout=1800)
+        open(f"{RUN}/c2c{i + 1}.txt", "w").write(t)
+        runs.append(c2c_groups(t))
+        g = runs[-1]
+        if len(runs) >= 2 and runs[-2] == g and sorted(sum(g, [])) == list(range(len(sum(g, [])))):
+            return g
+    raise RuntimeError(f"c2c layout not reproducible: {runs}")
+
+
 def pick_points(groups):
     """Core points as unions of whole L3 groups (Hetzner layouts are uneven per instance), aiming at the plan's
     ≈ 8 / 16 / 32 vCPU. Hard limits: low >= 4, top <= 36, top/low >= 3, low < mid < top. Preference order: nested
@@ -310,19 +324,7 @@ def phase0():
         sets = json.loads(os.environ["DRY_SETS"])   # {"hk": "0", "low": "1", "mid": "1-2", "top": "1-3"}
         man["c2c"] = "skipped (DRY)"
     else:
-        # Noise can merge or split a group (overlapping "groups"): accept only two consecutive runs that agree and
-        # partition the CPUs. Raw matrices are all kept.
-        runs = []
-        for i in range(4):
-            t = node("cd /root/rig && ./c2c", timeout=1800)
-            open(f"{RUN}/c2c{i + 1}.txt", "w").write(t)
-            runs.append(c2c_groups(t))
-            g = runs[-1]
-            if len(runs) >= 2 and runs[-2] == g and sorted(sum(g, [])) == list(range(len(sum(g, [])))):
-                break
-        else:
-            raise RuntimeError(f"c2c layout not reproducible: {runs}")
-        g1 = runs[-1]
+        g1 = l3_groups()
         man["l3_groups"] = g1
         hkg = next(x for x in g1 if 0 in x)
         rest = [x for x in g1 if x is not hkg]
@@ -574,6 +576,154 @@ def phaseI():
     node(f"echo {st['hk']} > /root/hk && /root/rig/irq.sh {st['hk']}")
 
 
+# ---- phase L: client latency gap (client-latency-gap/task_plan.md, pre-registered 2026-12-02) -----------------------
+LCPUS = 8
+L_ARMS = {"A": (2, 32), "B": (8, 8), "C": (2, 8), "D": (8, 2)}   # stress procs per loadgen, connections per proc
+
+
+def l_sets(groups, siblings):
+    """Housekeeping = the L3 group holding CPU 0; Cassandra = LCPUS CPUs of the smallest other group that is big
+    enough, else of the remaining CPUs. With a single L3 group, split by physical core so no core is shared."""
+    hkg = next(x for x in groups if 0 in x)
+    rest = [x for x in groups if x is not hkg]
+    if rest:
+        whole = [x for x in rest if len(x) >= LCPUS]
+        pool = min(whole, key=len) if whole else sorted(sum(rest, []))
+        if len(pool) < LCPUS: raise RuntimeError(f"layout {groups}: fewer than {LCPUS} CPUs outside housekeeping")
+        return {"hk": spec(hkg), "low": spec(pool[:LCPUS])}
+    cores = sorted({tuple(stats.cpus(l)) for l in siblings.split()}, key=min)
+    per = len(cores[0])
+    need = 4 // per + LCPUS // per
+    if len(cores) < need: raise RuntimeError(f"single L3 group with {len(cores)} cores: cannot fit hk + {LCPUS}")
+    return {"hk": spec(sum(map(list, cores[:4 // per]), [])), "low": spec(sum(map(list, cores[4 // per:need]), []))}
+
+
+def l_stop(arm, rep, s):
+    """Pre-registered stop rules: a broken precondition ends the run (teardown), it is not debugged live."""
+    if s.get("invalid"): return f"{arm}{rep} invalid: {s['invalid']}"
+    if overloaded(s): return f"{arm}{rep} overloaded (completed {s.get('completed', 0):.0f}, gc {s.get('gc_pause_frac', 0):.1%})"
+    if DRY or rep != 1: return None
+    if arm == "A" and not s.get("p99", 0) >= 10: return f"not reproduced: A1 p99 {s.get('p99'):.2f} ms < 10 ms"
+    if arm == "C" and not s.get("p99", 99) <= 5: return f"no contrast: C1 p99 {s.get('p99'):.2f} ms > 5 ms"
+    return None
+
+
+def l_setup(ph, rate, extra):
+    """Shared by phases L and M: CPU sets, manifest, a fresh SEDA-default node with the R dataset, ramped warm-up."""
+    log(f"PHASE {ph}")
+    if len(lgs()) != 4: raise RuntimeError(f"phase {ph} is designed for 4 loadgens, have {len(lgs())}")
+    sib = node("cat /sys/devices/system/cpu/cpu*/topology/thread_siblings_list | sort -u")
+    if DRY:
+        g, sets = [], json.loads(os.environ["DRY_SETS"])
+    else:
+        g = l3_groups(); sets = l_sets(g, sib)
+    node(f"echo {sets['hk']} > /root/hk && /root/rig/irq.sh {sets['hk']}")
+    save(hk=sets["hk"], sets=sets)
+    man = {"l3_groups": g, "siblings": sib, "sets": sets, "lscpu": node("lscpu"), "java": node("java -version 2>&1"),
+           "trees": node("for t in /root/trees/*; do echo $t $(md5sum $t/build/apache-cassandra-*-SNAPSHOT.jar | cut -c1-32); done"),
+           "loadgens": {lg: sh(lg, "nproc; md5sum /root/ecs-all.jar | cut -c1-32; java -version 2>&1 | head -1") for lg in lgs()},
+           **extra}
+    json.dump(man, open(f"{RUN}/manifest.json", "w"), indent=1)
+    record("manifest", **man)
+    log(f"sets {sets}")
+    set_cpuset(sets["low"])
+    l_arm(ph, "head", "seda", rate)
+
+
+def l_arm(ph, tree, flags, rate):
+    """Fresh node on one arm with the R dataset, then a ramped warm-up (one step to 0.5x on a cold JVM queued 600k
+    requests in core-scaling)."""
+    arm(tree, flags); fill("R")
+    for f in (1 / 6, 1 / 3, 1 / 2):
+        step(f"{ph}/warm-{tree}-{flags}", f"warm{int(f * rate)}", "R", f * rate, meas=WARM - SETTLE, procs=2, conns=8)
+
+
+def l_log(name, P, c, s):
+    log(f"{name} procs={P * len(lgs())} conns={P * len(lgs()) * c}: p50={s.get('p50', 0):.2f} p99={s.get('p99', 0):.2f} "
+        f"srv_p99={s.get('server_p99_ms', 0):.2f} node_recvq={s.get('node_recvq_mean', float('nan')):.0f} "
+        f"node_sendq={s.get('node_sendq_mean', float('nan')):.0f} lg_recvq={s.get('lg_recvq_mean', float('nan')):.0f} "
+        f"hot_thread={s.get('lg_hot_thread_pct', float('nan')):.0f}% ({s.get('lg_hot_thread')}) stw={s.get('lg_stw_frac_max', float('nan')):.2%}")
+
+
+def phaseL():
+    """Same server load (total connections, offered rate), different client layouts: A vs B and C vs D differ only
+    in how the client spreads its connections over processes."""
+    rate = 20_000 if DRY else 290_000
+    l_setup("L", rate, {"rate": rate, "arms": L_ARMS})
+    for rep in (1, 2):
+        for a, (P, c) in L_ARMS.items():
+            s = step("L", f"{a}{rep}", "R", rate, procs=P, conns=c)
+            l_log(f"L {a}{rep}", P, c, s)
+            why = l_stop(a, rep, s)
+            if why:
+                record("l_stop", reason=why)
+                raise RuntimeError(f"stop rule: {why}")
+    log("PHASE L done")
+
+
+M_RATES = (145_000, 220_000)          # below the 8-vCPU point's ~290k knee (p99 0.86 ms at 145k, 64 conns)
+M_CONNS = (8, 32, 128)                 # per process; 8 procs -> 64 / 256 / 1024 connections
+
+
+def m_stop(rate, cpp, rep, s):
+    if s.get("invalid"): return f"{rate}/{cpp}x{rep} invalid: {s['invalid']}"
+    if overloaded(s): return f"{rate}/{cpp}x{rep} overloaded (completed {s.get('completed', 0):.0f})"
+    if not DRY and rep == 1 and rate == M_RATES[0] and cpp == M_CONNS[0] and not s.get("p99", 99) <= 2:
+        return f"baseline differs: {rate} at 64 conns p99 {s.get('p99'):.2f} ms > 2 ms"
+    return None
+
+
+def phaseM():
+    """Connection count below saturation (client-latency-gap/task_plan.md §Run cl2): same client layout (8 procs),
+    64 / 256 / 1024 connections at two rates below the knee."""
+    rates = (10_000, 15_000) if DRY else M_RATES
+    l_setup("M", 2 * rates[0], {"rates": rates, "conns_per_proc": M_CONNS})
+    for rep in (1, 2):
+        for rate in rates:
+            for c in M_CONNS:
+                s = step("M", f"r{rate // 1000}k-c{8 * c}-{rep}", "R", rate, procs=2, conns=c)
+                l_log(f"M r{rate // 1000}k c{8 * c} rep{rep}", 2, c, s)
+                why = m_stop(rate, c, rep, s)
+                if why:
+                    record("l_stop", reason=why)
+                    raise RuntimeError(f"stop rule: {why}")
+    log("PHASE M done")
+
+
+N_RATE = 220_000
+N_PARTS = (("head", "seda"), ("branch", "seda"), ("branch", "inline"))
+
+
+def n_stop(part, c, rep, s, base):
+    if s.get("invalid"): return f"{part} c{8 * c}x{rep} invalid: {s['invalid']}"
+    if overloaded(s): return f"{part} c{8 * c}x{rep} overloaded (completed {s.get('completed', 0):.0f})"
+    if DRY or part != 0 or rep != 1: return None
+    if c == 8 and not s.get("p99", 99) <= 2: return f"baseline differs: c64 p99 {s.get('p99'):.2f} ms > 2 ms"
+    if c == 32 and not s.get("p99", 0) - base >= 1: return f"not reproduced: c256 p99 {s.get('p99'):.2f} ms vs c64 {base:.2f} ms"
+    return None
+
+
+def phaseN():
+    """Mechanism of the connection cost (client-latency-gap/task_plan.md §Run cl3): 64 vs 256 connections at 220k on
+    trunk, on the branch with TPC flags off, and on the branch with reads run inline on the event loop. Each step
+    also captures packets at both ends, scheduler run-queue wait and TCP counters (sample.sh, lgstep.sh)."""
+    rate = 20_000 if DRY else N_RATE
+    l_setup("N", 2 * (10_000 if DRY else 145_000), {"rate": rate, "parts": N_PARTS})
+    for i, (tree, flags) in enumerate(N_PARTS):
+        if i: l_arm("N", tree, flags, 2 * (10_000 if DRY else 145_000))
+        base = None
+        for rep in (1, 2):
+            for c in (8, 32):
+                s = step(f"N/{tree}-{flags}", f"c{8 * c}-{rep}", "R", rate, procs=2, conns=c)
+                l_log(f"N {tree}/{flags} c{8 * c} rep{rep}", 2, c, s)
+                if c == 8 and rep == 1: base = s.get("p99")
+                why = n_stop(i, c, rep, s, base)
+                if why:
+                    record("l_stop", reason=why)
+                    raise RuntimeError(f"stop rule: {why}")
+    log("PHASE N done")
+
+
 def hold(ph, limit=3600):
     """Operator pause before a phase, rig kept up: wait while <run>/HOLD_<ph> exists. <run>/STOP, or a hold
     longer than `limit`, fails the phase, so master.sh tears the rig down instead of billing an idle fleet."""
@@ -585,7 +735,7 @@ def hold(ph, limit=3600):
         time.sleep(15)
 
 
-PHASES = {"I": phaseI, "0": phase0, "A": phaseA, "B": phaseB, "C": phaseC, "S": phaseS}
+PHASES = {"I": phaseI, "L": phaseL, "M": phaseM, "N": phaseN, "0": phase0, "A": phaseA, "B": phaseB, "C": phaseC, "S": phaseS}
 
 if __name__ == "__main__":
     for ph in sys.argv[2:]:

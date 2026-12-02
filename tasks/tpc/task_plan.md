@@ -18,14 +18,19 @@ place by measurement. PoC first, on the fork, before any CEP (`planning/phase-4-
 - [x] Independent state-of-program assessment vs DSE 6 / ANCS'19 (`state-assessment/`): not yet TPC; handoff wins rig-bound; R1 write-up overstates capacity (rate = offered)
 - [~] Core scaling 8→32 vCPU (`core-scaling/`): STOPPED 2026-12-01 before a verdict — connection-count confound
       found (fixed total connections needed); low-point SEDA grid valid. Rerun needs a re-frozen design — gates R2
+- [~] Client latency gap (`client-latency-gap/`, 2026-12-02, ≈ €9.3 over 4 launches): not the client; below saturation
+      256 vs 64 conns add ≈ 3.5 ms p99 at 220k. Median: ≈ ⅓ server socket path, the rest between the hosts' NICs
+      (packets per read +50%). Inline reads do not remove it (c64 p99 −45% though). Open: Cassandra-free network test
 - [ ] **R2** — suspendable local read (chunk-cache miss → continuation, small I/O pool now, io_uring later)
 - [ ] **R3** — run-to-completion on the arrival thread for anything not suspended (generalise `cql_inline_reads`)
 - [ ] **R4** *(conditional)* — data ownership / shard-aware client, only if it adds to R3
 
 ## Next action
 User stopped the core-scaling experiment (2026-12-01) after the connection-count confound. Results and the rerun
-requirements: `core-scaling/findings.md` §Outcome. Decide whether to re-freeze a rerun (fixed total connections,
-lower-variance capacity rule) or proceed to R2 without it. Nothing is running on Hetzner.
+requirements: `core-scaling/findings.md` §Outcome. Client latency gap (2026-12-02): the connection cost is mostly packet-rate time outside Cassandra; TPC's arrival-thread
+execution does not reach it (`client-latency-gap/` §Run cl3b). Next: a Cassandra-free network test (net1) to split the
+platform from the server's send/receive path, then re-freeze core scaling with fixed connections. Paid runs follow
+`~/repos/agent-common/rig/cloud.md` §Cost discipline. Nothing is running on Hetzner.
 
 ## Standing rules
 Lessons: `../lessons.md`. Rig: `~/repos/agent-common/rig/cloud.md`. Each rig's `deploy.sh` finds the Cassandra tree
