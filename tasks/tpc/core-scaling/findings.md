@@ -65,8 +65,18 @@ mid 4-15+40-47 (20), top 16-47 (32). Trunk HEAD 2249e37b51 (jar 16a2d65a). Raw: 
 
 ### Low point (8 vCPU, 64 connections) — valid, trunk HEAD, SEDA tuning grid (restart mode, warmed)
 - Reads: default config (ntr 128 / cr 32) is the best SEDA config: 415k reads/s at p99 ≤ 10 ms (confirm run).
-  The same config measured 357k in the default search 40 min earlier → **capacity repeatability ±8% (16% spread)**
-  near the p99 bound: p99 swings 5–30 ms step to step; one failing step lowers the bracket.
+  The same config measured 354k in the default search 40 min earlier. **The gap is the method, not the rig**
+  (re-analysed 2026-12-02; steal 0.0% on node and every loadgen, every step):
+  - The p99-vs-rate curve is flat near the bound (default config: 8.4 ms at 345k, 8.1 at 354k, 8.6 at 402k, 9.7 at
+    413k), then a cliff (13 at 424k, 30 at 447k). At ~357k the same config gave 5.5, 7.0, 7.7 and 10.2 ms across
+    steps. Noise of ±2.5 ms on a flat curve against a 10 ms line puts "capacity" anywhere in 354–413k.
+  - The search runs once with no retest: the first search's 363k rung failed at 10.2 ms (bound 10.0) and capped it.
+  - Its preceding warm step overloaded a cold JVM (182k offered → 600k queued, p99 3.9 s); the second search's warm
+    did the same (231k queued). Warm-up is not a ramp.
+  - The ~8 ms is outside Cassandra's timer (server p99 0.07–0.18 ms; client p50 1.5 ms at 402k): the same unmeasured
+    component (client, network or server ingress before the timer starts) as the connection effect above.
+  Unobservable neighbour contention (shared L3/memory bandwidth does not show as steal) is not excluded, but is not
+  needed to explain the data.
 - Writes: default 117.6k writes/s (Phase 0: 119.8k, within 2%). Tuned **cw 64 / 32 memtable shards: 185k (+58%)**;
   cw 32 / 32 shards: 157k. Confirms the earlier finding that default memtable sharding is mis-sized for writes.
 - Live-set ≡ startup-set: writes yes (150.6k vs 150.5k); reads no (328k vs 320k, 2.5%) → grid uses restarts.
@@ -80,7 +90,9 @@ warm-up. 6. Deep overload (GC spiral, millions queued) poisoned following steps 
 
 ### For a rerun (not started)
 - Fixed total connections across points (pre-register the number; show the low-point results at it).
-- Capacity method: the 16% repeat spread is larger than the TPC thresholds (G ≥ 1.15). Needs repeated rungs at the
-  bracket edge (e.g. pass = 2 of 3) or a lower-variance criterion (p99 over a longer window, or p99 at fixed
-  fraction of saturated throughput), pre-registered before data.
+- Capacity method (pre-register before data): (1) localize the out-of-timer latency first (loadgen GC/driver
+  queue vs server ingress); a bound on a component we cannot see is not a server capacity. (2) Ramp warm-up, never
+  a step to 0.5× on a cold JVM. (3) Put the criterion where the curve is steep (the cliff: completed < offered or
+  queue growth), or retest any rung within ±20% of the bound. (4) Pilot: three repeats of one rung must agree
+  within half the smallest effect the verdict needs (G ≥ 1.15 → ≤ 7%).
 - Cost basis (live hel1 gross): ccx63 €1.39/h, ccx43 €0.45/h; Phase 0 ≈ 1.5 h; each restart-grid config ≈ 4.5 min.

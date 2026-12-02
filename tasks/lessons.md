@@ -399,3 +399,13 @@ Keep `growpart: off` but set `resize_rootfs: true`; launchers must fail fast on 
 - Before freezing a scaling design, measure every knob the design co-varies with the scaled variable (here:
   connections scaled with cores) at fixed load. Compare client p99 with server p99 on the first top-point step;
   a large gap means the bottleneck is outside the system under test.
+
+## Don't file a measurement gap as "noise" before attributing it (2026-12-02)
+
+I wrote the core-scaling capacity repeat gap (354k vs 415k, same config) up as rig repeatability. The user
+challenged it; the ledger already held the attribution: steal 0%, a flat p99-vs-rate curve near the 10 ms bound
+(±2.5 ms step noise → ±30k capacity), a single-pass search capped by one rung at 10.2 ms, and a warm-up that
+overloaded a cold JVM. All within our control.
+
+**Rule:** "variance" is a conclusion, not an observation. Before calling a spread noise, tabulate every step at that
+config (rate, p99, server p99, GC, queue, steal, order) and name what differs; call it noise only when nothing does.

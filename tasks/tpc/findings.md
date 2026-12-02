@@ -4,7 +4,7 @@ One row per measured experiment, newest first. Verdicts are the pre-registered o
 
 | Date | Experiment | Rig | Verdict | Where |
 |---|---|---|---|---|
-| 2026-12-01 | Core scaling 8→32 vCPU, trunk HEAD (stopped before verdict) | ccx63 + 8×ccx43 | No verdict: the design's 8 connections/vCPU confounds — 256 connections give p99 ≈ 15 ms at 8 and 32 vCPU alike (server p99 ≤ 0.2 ms). Valid: low-point tuned writes +58% (cw64/32 shards); reads best at defaults; capacity repeat spread 16% near the p99 bound | `core-scaling/` §Outcome |
+| 2026-12-01 | Core scaling 8→32 vCPU, trunk HEAD (stopped before verdict) | ccx63 + 8×ccx43 | No verdict: the design's 8 connections/vCPU confounds — 256 connections give p99 ≈ 15 ms at 8 and 32 vCPU alike (server p99 ≤ 0.2 ms). Valid: low-point tuned writes +58% (cw64/32 shards); reads best at defaults; 354k vs 415k repeat gap is a method artifact (flat p99 curve, no retest, cold warm-up), not rig noise | `core-scaling/` §Outcome |
 | 2026-11-29 | R1 request-pool size control | 3×ccx23 RF=3 | Pool is not the cap (512/1024 threads make sync worse). R1 capacity gain +14–17% by latency bound (not ≥ +50%); below knee CPU/read −14…−19%, p99 −50…−55%; LOCAL_ONE neutral | `i3-read-chain/` §8 |
 | 2026-11-13 | R1 async coordinator reads vs sync | 3×ccx23 RF=3, 3 vCPU/node | QUORUM pass: CPU/read −4…−9%, p99 −55…−70% below knee; capacity claim overstated (rate was offered, not completed — corrected in §8). LOCAL_ONE CPU-neutral, one p99 miss (+0.27 ms) | `i3-read-chain/` §7 |
 | 2026-11-11 | Inline reads at RF=3 | 3×ccx23 RF=3 LOCAL_ONE | Lever generalises (memtable + flushed); proceed to R1 | `inline-reads-rf3/` |
