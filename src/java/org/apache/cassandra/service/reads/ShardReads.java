@@ -28,8 +28,10 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.concurrent.ShardExecutors;
+import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.config.Config.DiskAccessMode;
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.ReadCommand;
 import org.apache.cassandra.db.SinglePartitionReadCommand;
@@ -87,6 +89,9 @@ public final class ShardReads
     /** Inline reads whose plan could not be narrowed to the local replica, so the event loop may wait on the
      *  network. The read predicate makes this impossible; it must stay 0. */
     private static final Counter inlineNotLocal = Metrics.counter(FACTORY.createMetricName("CqlInlineReadNotLocal"));
+
+    /** Inline local reads sent straight to {@code Stage.READ}: their table's inline reads mostly give up. */
+    private static final Counter inlineSkipped = Metrics.counter(FACTORY.createMetricName("CqlInlineReadsSkipped"));
 
     /** Set while an inline read (see {@link #runInline}) runs on this thread. */
     private static final FastThreadLocal<Boolean> INLINE = new FastThreadLocal<Boolean>()
@@ -156,6 +161,7 @@ public final class ShardReads
     public static long fallbackCount() { return fallbacks.getCount(); }
     public static long ownerInlineCount() { return ownerInline.getCount(); }
     public static long inlineNotLocalCount() { return inlineNotLocal.getCount(); }
+    public static long inlineSkippedCount() { return inlineSkipped.getCount(); }
 
     /**
      * Try to run {@code localRead} on the executor owning {@code command}'s shard.
@@ -230,11 +236,22 @@ public final class ShardReads
         {
             if (Suspendable.ACTIVE)
             {
+                ColumnFamilyStore cfs = ColumnFamilyStore.getIfExists(command.metadata());
+                InlineReadHitRate hits = cfs == null ? null : cfs.inlineReadHitRate;
+                if (hits != null && !hits.shouldAttempt())
+                {
+                    // execute, not maybeExecuteImmediately, which could run it right here
+                    Stage.READ.execute(localRead);
+                    inlineSkipped.inc();
+                    return true;
+                }
                 // A read that would wait for storage gives up the event loop and is redone on Stage.READ.
                 ReadWouldBlockException.enterScope();
                 try
                 {
                     localRead.run();
+                    if (hits != null)
+                        hits.record(!ReadWouldBlockException.gaveUp());
                 }
                 finally
                 {

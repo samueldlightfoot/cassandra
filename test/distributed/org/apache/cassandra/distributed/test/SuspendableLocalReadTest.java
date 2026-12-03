@@ -49,6 +49,7 @@ import org.apache.cassandra.utils.memory.BufferPools;
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS_MIN_HIT_PERCENT;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
@@ -59,8 +60,8 @@ import static org.junit.Assert.fail;
 /** Inline reads (on the netty event loop) of data not in memory give up the loop and are redone on the read pool. */
 public class SuspendableLocalReadTest extends TestBaseImpl
 {
-    private static final int KEYS = 40;
-    private static final int CLUSTERINGS = 30;
+    static final int KEYS = 40;
+    static final int CLUSTERINGS = 30;
 
     @Before
     public void flags()
@@ -69,6 +70,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         CQL_INLINE_READS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         SUSPENDABLE_READS.setString("true");
+        SUSPENDABLE_READS_MIN_HIT_PERCENT.setInt(0); // attempt every read, however many give up
     }
 
     @After
@@ -77,6 +79,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         CQL_INLINE_READS.reset();
         ASYNC_COORDINATOR_READS.reset();
         SUSPENDABLE_READS.reset();
+        SUSPENDABLE_READS_MIN_HIT_PERCENT.reset();
     }
 
     @Test
@@ -278,7 +281,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         }
     }
 
-    private static void populateAndFlush(Cluster cluster, Session session, String tableOptions)
+    static void populateAndFlush(Cluster cluster, Session session, String tableOptions)
     {
         session.execute("CREATE KEYSPACE IF NOT EXISTS ks WITH replication = {'class':'SimpleStrategy','replication_factor':3}");
         session.execute("CREATE TABLE ks.tbl (k int, c int, v int, PRIMARY KEY (k, c)) WITH compression = {'enabled': false}" + tableOptions);
@@ -290,17 +293,17 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         cluster.get(1).runOnInstance(() -> ChunkCache.instance.clear());
     }
 
-    private static long wouldBlock(Cluster cluster)
+    static long wouldBlock(Cluster cluster)
     {
         return cluster.get(1).callOnInstance(() -> StorageProxy.inlineReadsWouldBlockCount());
     }
 
-    private static int value(int k, int c)
+    static int value(int k, int c)
     {
         return k * 1000 + c;
     }
 
-    private static Cluster cluster(String format, String fileCacheSize) throws Throwable
+    static Cluster cluster(String format, String fileCacheSize) throws Throwable
     {
         return cluster(format, fileCacheSize, c -> {});
     }
@@ -319,7 +322,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     }
 
     /** Coordinates every request on node 1. */
-    private static com.datastax.driver.core.Cluster driver(Cluster cluster)
+    static com.datastax.driver.core.Cluster driver(Cluster cluster)
     {
         InetSocketAddress node1 = new InetSocketAddress(cluster.get(1).broadcastAddress().getAddress(), 9042);
         return com.datastax.driver.core.Cluster.builder()

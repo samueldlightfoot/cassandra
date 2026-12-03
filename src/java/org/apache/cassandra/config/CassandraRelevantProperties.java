@@ -645,6 +645,9 @@ public enum CassandraRelevantProperties
      * {@code Stage.READ}. Takes effect only with cql_inline_reads, async_coordinator_reads and the chunk cache on.
      * Experimental. Read once at startup. */
     SUSPENDABLE_READS("cassandra.tpc.suspendable_reads", "false"),
+    /** With suspendable reads, a table whose recent inline reads complete less often than this stops attempting
+     * them (sampling a few) and sends its local reads straight to {@code Stage.READ}. 0 always attempts. */
+    SUSPENDABLE_READS_MIN_HIT_PERCENT("cassandra.tpc.suspendable_reads_min_hit_percent", "25"),
     SYNC_SYSTEM_PEERS_TABLES_AT_STARTUP("cassandra.sync_system_peers_tables_at_startup", "true"),
     SYSTEM_AUTH_DEFAULT_RF("cassandra.system_auth.default_rf", "1"),
     SYSTEM_DISTRIBUTED_DEFAULT_RF("cassandra.system_distributed.default_rf", "3"),

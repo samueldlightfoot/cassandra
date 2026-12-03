@@ -50,6 +50,7 @@ import org.apache.cassandra.utils.memory.BufferPools;
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS_MIN_HIT_PERCENT;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
@@ -73,6 +74,7 @@ public class SuspendableLocalReadFuzzTest extends TestBaseImpl
         CQL_INLINE_READS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         SUSPENDABLE_READS.setString("true");
+        SUSPENDABLE_READS_MIN_HIT_PERCENT.setInt(0); // attempt every read, however many give up
     }
 
     @After
@@ -81,6 +83,7 @@ public class SuspendableLocalReadFuzzTest extends TestBaseImpl
         CQL_INLINE_READS.reset();
         ASYNC_COORDINATOR_READS.reset();
         SUSPENDABLE_READS.reset();
+        SUSPENDABLE_READS_MIN_HIT_PERCENT.reset();
     }
 
     @Test
