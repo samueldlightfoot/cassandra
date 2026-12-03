@@ -36,6 +36,7 @@ class ChecksummedRebufferer extends BufferManagingRebufferer
     @Override
     public BufferHolder rebuffer(long desiredPosition)
     {
+        ReadWouldBlockException.checkMayBlock();
         if (desiredPosition != offset + buffer.position())
             validator.seek(desiredPosition);
 

@@ -37,6 +37,8 @@ class MmapRebufferer extends AbstractReaderFileProxy implements Rebufferer, Rebu
     @Override
     public BufferHolder rebuffer(long position)
     {
+        // Whether the pages are resident is unknowable, and a fault blocks the thread.
+        ReadWouldBlockException.checkMayBlock();
         return regions.floor(position);
     }
 

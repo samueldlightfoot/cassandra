@@ -37,6 +37,7 @@ import org.apache.cassandra.io.sstable.CorruptSSTableException;
 import org.apache.cassandra.io.util.ChannelProxy;
 import org.apache.cassandra.io.util.ChunkReader;
 import org.apache.cassandra.io.util.FileHandle;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.io.util.Rebufferer;
 import org.apache.cassandra.io.util.RebuffererFactory;
 import org.apache.cassandra.metrics.ChunkCacheMetrics;
@@ -232,6 +233,9 @@ public class ChunkCache implements CacheLoader<ChunkCache.Key, ChunkCache.Buffer
         @Override
         public Buffer rebuffer(long position)
         {
+            if (ReadWouldBlockException.inScope())
+                return cachedOrThrow(position & alignmentMask);
+
             try
             {
                 long pageAlignedPos = position & alignmentMask;
@@ -249,6 +253,15 @@ public class ChunkCache implements CacheLoader<ChunkCache.Key, ChunkCache.Buffer
                 Throwables.throwIfUnchecked(t);
                 throw new RuntimeException(t);
             }
+        }
+
+        // getIfPresent, unlike get, never loads and never waits on another thread's load of the same chunk.
+        private Buffer cachedOrThrow(long pageAlignedPos)
+        {
+            Buffer buf = cache.getIfPresent(new Key(source, pageAlignedPos));
+            if (buf == null || (buf = buf.reference()) == null)
+                throw ReadWouldBlockException.INSTANCE;
+            return buf;
         }
 
         public void invalidate(long position)

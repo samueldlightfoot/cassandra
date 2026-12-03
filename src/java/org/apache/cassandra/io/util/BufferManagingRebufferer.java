@@ -76,6 +76,7 @@ public abstract class BufferManagingRebufferer implements Rebufferer, Rebufferer
     @Override
     public BufferHolder rebuffer(long position)
     {
+        ReadWouldBlockException.checkMayBlock();
         offset = alignedPosition(position);
         source.readChunk(offset, buffer);
         return this;

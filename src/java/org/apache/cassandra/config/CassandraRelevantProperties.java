@@ -640,6 +640,11 @@ public enum CassandraRelevantProperties
     SUN_STDERR_ENCODING("sun.stderr.encoding"),
     SUN_STDOUT_ENCODING("sun.stdout.encoding"),
     SUPERUSER_SETUP_DELAY_MS("cassandra.superuser_setup_delay_ms", "10000"),
+    /** Let a read running inline on a netty event loop give up instead of blocking on storage: a chunk not already
+     * in the chunk cache (or any mmapped or uncached read) aborts the local read, which is redone on
+     * {@code Stage.READ}. Takes effect only with cql_inline_reads, async_coordinator_reads and the chunk cache on.
+     * Experimental. Read once at startup. */
+    SUSPENDABLE_READS("cassandra.tpc.suspendable_reads", "false"),
     SYNC_SYSTEM_PEERS_TABLES_AT_STARTUP("cassandra.sync_system_peers_tables_at_startup", "true"),
     SYSTEM_AUTH_DEFAULT_RF("cassandra.system_auth.default_rf", "1"),
     SYSTEM_DISTRIBUTED_DEFAULT_RF("cassandra.system_distributed.default_rf", "3"),
