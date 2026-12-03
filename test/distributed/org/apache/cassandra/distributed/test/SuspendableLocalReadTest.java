@@ -38,11 +38,13 @@ import org.junit.Before;
 import org.junit.Test;
 
 import org.apache.cassandra.cache.ChunkCache;
+import org.apache.cassandra.db.Keyspace;
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.distributed.api.IInstanceConfig;
 import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.utils.memory.BufferPools;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -93,6 +95,60 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     public void coldReadsThroughTheRowCacheAreCorrect() throws Throwable
     {
         coldThenWarm("bti", " AND caching = {'keys': 'ALL', 'rows_per_partition': 'ALL'}");
+    }
+
+    @Test
+    public void btiGiveUpInsideAnIndexedPartitionReleasesItsBuffers() throws Throwable
+    {
+        giveUpInsideAnIndexedPartition("bti");
+    }
+
+    @Test
+    public void bigGiveUpInsideAnIndexedPartitionReleasesItsBuffers() throws Throwable
+    {
+        giveUpInsideAnIndexedPartition("big");
+    }
+
+    /**
+     * Reading an indexed partition opens its row index, then the data. With the index chunk cached and the data chunk
+     * not, the read gives up after it has pinned the index chunk; every buffer must still go back.
+     */
+    private void giveUpInsideAnIndexedPartition(String format) throws Throwable
+    {
+        try (Cluster cluster = cluster(format, "1GiB"); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
+        {
+            session.execute("CREATE KEYSPACE IF NOT EXISTS ks WITH replication = {'class':'SimpleStrategy','replication_factor':3}");
+            session.execute("CREATE TABLE ks.wide (k int, c int, v text, PRIMARY KEY (k, c)) WITH compression = {'enabled': false}");
+            PreparedStatement insert = session.prepare("INSERT INTO ks.wide (k, c, v) VALUES (?, ?, ?)");
+            String filler = "x".repeat(200);
+            for (int c = 0; c < 2000; c++)
+                session.execute(insert.bind(1, c, filler + c).setConsistencyLevel(ConsistencyLevel.ALL));
+            cluster.forEach(i -> i.flush("ks"));
+
+            long baseline = cluster.get(1).callOnInstance(() -> {
+                ChunkCache.instance.clear();
+                return BufferPools.forChunkCache().usedSizeInBytes();
+            });
+            // Inline reads need the partition key as a bind marker, and no clustering slice. The reader of an indexed
+            // partition opens the row index before it seeks into the data, whatever the slice.
+            PreparedStatement firstRows = session.prepare("SELECT c, v FROM ks.wide WHERE k = ? LIMIT 5");
+            // QUORUM: the local read runs on the read pool, outside the scope, and caches index and data chunks
+            assertEquals(5, session.execute(firstRows.bind(1).setConsistencyLevel(ConsistencyLevel.QUORUM)).all().size());
+            cluster.get(1).runOnInstance(() -> Keyspace.open("ks").getColumnFamilyStore("wide").getLiveSSTables()
+                                                       .forEach(sstable -> ChunkCache.instance.invalidateFile(sstable.getFilename())));
+
+            long before = wouldBlock(cluster);
+            List<Row> rows = session.execute(firstRows.bind(1).setConsistencyLevel(ConsistencyLevel.ONE)).all();
+            assertEquals(5, rows.size());
+            assertEquals(0, rows.get(0).getInt(0));
+            assertTrue("the inline read must give up on the uncached data chunk", wouldBlock(cluster) > before);
+
+            long after = cluster.get(1).callOnInstance(() -> {
+                ChunkCache.instance.clear();
+                return BufferPools.forChunkCache().usedSizeInBytes();
+            });
+            assertEquals("chunk-cache buffers still referenced after the cache is cleared", baseline, after);
+        }
     }
 
     @Test

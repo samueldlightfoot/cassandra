@@ -176,6 +176,23 @@ public abstract class AbstractSSTableIterator<RIE extends AbstractRowIndexEntry>
                     throw (CorruptSSTableException)e;
                 throw new CorruptSSTableException(e, filePath);
             }
+            catch (RuntimeException | Error e)
+            {
+                // Not corruption (e.g. a read that refuses to block on storage), but the readers opened above may
+                // hold chunk-cache buffers that are never returned to the pool unless closed here.
+                try
+                {
+                    if (reader != null)
+                        reader.close(); // closes the file too
+                    else if (shouldCloseFile && file != null)
+                        file.close();
+                }
+                catch (Throwable suppressed)
+                {
+                    e.addSuppressed(suppressed);
+                }
+                throw e;
+            }
         }
     }
 
