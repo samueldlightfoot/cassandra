@@ -28,6 +28,8 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.concurrent.ShardExecutors;
+import org.apache.cassandra.config.Config.DiskAccessMode;
+import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.ReadCommand;
 import org.apache.cassandra.db.SinglePartitionReadCommand;
@@ -111,7 +113,12 @@ public final class ShardReads
         {
             if (ReadWouldBlockException.ENABLED)
             {
-                if (ACTIVE)
+                if (ACTIVE && (DatabaseDescriptor.getDiskAccessMode() == DiskAccessMode.mmap
+                               || DatabaseDescriptor.getIndexAccessMode() == DiskAccessMode.mmap))
+                    logger.warn("Inline reads give up the event loop on any mmapped sstable file (disk_access_mode {}, " +
+                                "index {}): such reads always move to the read pool. Use disk_access_mode: standard.",
+                                DatabaseDescriptor.getDiskAccessMode(), DatabaseDescriptor.getIndexAccessMode());
+                else if (ACTIVE)
                     logger.info("Inline reads give up the event loop instead of blocking on storage");
                 else
                     logger.warn("{} is set but inactive: it needs {} and the chunk cache",
