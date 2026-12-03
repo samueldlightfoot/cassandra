@@ -22,11 +22,14 @@ import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import com.datastax.driver.core.ConsistencyLevel;
 import com.datastax.driver.core.PreparedStatement;
+import com.datastax.driver.core.ResultSet;
 import com.datastax.driver.core.Row;
 import com.datastax.driver.core.Session;
+import com.datastax.driver.core.exceptions.ReadFailureException;
 import com.datastax.driver.core.policies.RoundRobinPolicy;
 import com.datastax.driver.core.policies.WhiteListPolicy;
 
@@ -36,6 +39,7 @@ import org.junit.Test;
 
 import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.distributed.Cluster;
+import org.apache.cassandra.distributed.api.IInstanceConfig;
 import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.CqlShardRouter;
@@ -48,6 +52,7 @@ import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** Inline reads (on the netty event loop) of data not in memory give up the loop and are redone on the read pool. */
 public class SuspendableLocalReadTest extends TestBaseImpl
@@ -99,6 +104,44 @@ public class SuspendableLocalReadTest extends TestBaseImpl
             populateAndFlush(cluster, session, "");
             readAll(session, ConsistencyLevel.ONE);
             assertEquals(0L, wouldBlock(cluster));
+        }
+    }
+
+    @Test
+    public void tombstoneWarningsAndFailuresSurviveTheRedo() throws Throwable
+    {
+        try (Cluster cluster = cluster("bti", "1GiB", c -> c.set("read_thresholds_enabled", true)
+                                                            .set("tombstone_warn_threshold", 5)
+                                                            .set("tombstone_failure_threshold", 20));
+             com.datastax.driver.core.Cluster driver = driver(cluster);
+             Session session = driver.connect())
+        {
+            populateAndFlush(cluster, session, "");
+            PreparedStatement delete = session.prepare("DELETE FROM ks.tbl WHERE k = ? AND c = ?");
+            for (int c = 0; c < 10; c++)
+                session.execute(delete.bind(1, c).setConsistencyLevel(ConsistencyLevel.ALL));
+            for (int c = 0; c < CLUSTERINGS; c++)
+                session.execute(delete.bind(2, c).setConsistencyLevel(ConsistencyLevel.ALL));
+            cluster.forEach(i -> i.flush("ks"));
+            cluster.get(1).runOnInstance(() -> ChunkCache.instance.clear());
+
+            PreparedStatement byKey = session.prepare("SELECT c, v FROM ks.tbl WHERE k = ?");
+            long before = wouldBlock(cluster);
+            ResultSet rs = session.execute(byKey.bind(1).setConsistencyLevel(ConsistencyLevel.ONE));
+            assertEquals(CLUSTERINGS - 10, rs.all().size());
+            List<String> warnings = rs.getExecutionInfo().getWarnings();
+            assertEquals(warnings.toString(), 1, warnings.size());
+            assertTrue(warnings.get(0), warnings.get(0).contains("tombstone"));
+            assertTrue("the read was redone on the pool", wouldBlock(cluster) > before);
+
+            try
+            {
+                session.execute(byKey.bind(2).setConsistencyLevel(ConsistencyLevel.ONE));
+                fail("too many tombstones must fail the read");
+            }
+            catch (ReadFailureException expected)
+            {
+            }
         }
     }
 
@@ -169,14 +212,19 @@ public class SuspendableLocalReadTest extends TestBaseImpl
 
     private static Cluster cluster(String format, String fileCacheSize) throws Throwable
     {
+        return cluster(format, fileCacheSize, c -> {});
+    }
+
+    private static Cluster cluster(String format, String fileCacheSize, Consumer<IInstanceConfig> config) throws Throwable
+    {
         return init(Cluster.build(3)
-                           .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
+                           .withConfig(c -> config.accept(c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
                                              .set("read_request_timeout", "5000ms")
                                              .set("file_cache_enabled", "true")
                                              .set("file_cache_size", fileCacheSize)
                                              .set("disk_access_mode", "standard")
                                              .set("row_cache_size", "16MiB")
-                                             .set("sstable", Map.of("selected_format", format)))
+                                             .set("sstable", Map.of("selected_format", format))))
                            .start());
     }
 
