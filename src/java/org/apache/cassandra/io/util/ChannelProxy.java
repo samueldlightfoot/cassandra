@@ -168,6 +168,7 @@ public final class ChannelProxy extends SharedCloseableImpl
 
     public int read(ByteBuffer buffer, long position)
     {
+        ReadWouldBlockException.checkStorageRead();
         try
         {
             // FIXME: consider wrapping in a while loop

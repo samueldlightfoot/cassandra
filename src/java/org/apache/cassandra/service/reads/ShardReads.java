@@ -23,10 +23,15 @@ import java.util.concurrent.RejectedExecutionException;
 
 import com.codahale.metrics.Counter;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.concurrent.ShardExecutors;
 import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.ReadCommand;
 import org.apache.cassandra.db.SinglePartitionReadCommand;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.schema.SchemaConstants;
@@ -35,8 +40,10 @@ import org.apache.cassandra.transport.CqlShardRouter;
 
 import io.netty.util.concurrent.FastThreadLocal;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING_MAX_QUEUE;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
@@ -57,6 +64,7 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  */
 public final class ShardReads
 {
+    private static final Logger logger = LoggerFactory.getLogger(ShardReads.class);
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
     /** This flag AND mutation shard routing (the shard executors only exist when that is on). Read once at
@@ -89,6 +97,28 @@ public final class ShardReads
     };
 
     private ShardReads() {}
+
+    /** Whether inline reads refuse to block on storage. Resolved on the first inline read, when config is loaded. */
+    private static final class Suspendable
+    {
+        // Without async coordinator reads, the event loop would wait synchronously for the redone read; without
+        // the chunk cache, nothing on disk could ever be read inline.
+        static final boolean ACTIVE = ReadWouldBlockException.ENABLED
+                                      && ASYNC_COORDINATOR_READS.getBoolean()
+                                      && ChunkCache.instance != null;
+
+        static
+        {
+            if (ReadWouldBlockException.ENABLED)
+            {
+                if (ACTIVE)
+                    logger.info("Inline reads give up the event loop instead of blocking on storage");
+                else
+                    logger.warn("{} is set but inactive: it needs {} and the chunk cache",
+                                SUSPENDABLE_READS.getKey(), ASYNC_COORDINATOR_READS.getKey());
+            }
+        }
+    }
 
     /** Run {@code request} here, marking the thread so its local read also runs here ({@link #runOnOwner}). */
     public static void runInline(Runnable request)
@@ -191,7 +221,23 @@ public final class ShardReads
         // that owns this request blocks waiting for it.
         if (isInline())
         {
-            localRead.run();
+            if (Suspendable.ACTIVE)
+            {
+                // A read that would wait for storage gives up the event loop and is redone on Stage.READ.
+                ReadWouldBlockException.enterScope();
+                try
+                {
+                    localRead.run();
+                }
+                finally
+                {
+                    ReadWouldBlockException.exitScope();
+                }
+            }
+            else
+            {
+                localRead.run();
+            }
             ownerInline.inc();
             return true;
         }

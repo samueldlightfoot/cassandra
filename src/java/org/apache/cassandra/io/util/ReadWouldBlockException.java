@@ -18,9 +18,16 @@
 
 package org.apache.cassandra.io.util;
 
+import com.codahale.metrics.Counter;
+import com.google.common.annotations.VisibleForTesting;
+
+import org.apache.cassandra.metrics.ClientMetrics;
+import org.apache.cassandra.metrics.DefaultNameFactory;
+
 import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
+import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
  * Thrown inside a non-blocking read scope when a read would have to wait for storage. The read is abandoned and
@@ -64,5 +71,28 @@ public final class ReadWouldBlockException extends RuntimeException
     {
         if (inScope())
             throw INSTANCE;
+    }
+
+    /** At the file read itself: reaching it in scope means a path the rebufferer checks miss. Counted, then refused. */
+    public static void checkStorageRead()
+    {
+        if (inScope())
+        {
+            Tripwire.uncheckedStorageReads.inc();
+            throw INSTANCE;
+        }
+    }
+
+    @VisibleForTesting
+    public static long uncheckedStorageReads()
+    {
+        return Tripwire.uncheckedStorageReads.getCount();
+    }
+
+    // Registered on first use only: offline tools read files through this class without a metrics registry to fill.
+    private static final class Tripwire
+    {
+        /** File reads attempted inside the scope. Must stay 0. */
+        static final Counter uncheckedStorageReads = Metrics.counter(new DefaultNameFactory(ClientMetrics.TYPE_NAME).createMetricName("CqlInlineReadUncheckedStorageReads"));
     }
 }

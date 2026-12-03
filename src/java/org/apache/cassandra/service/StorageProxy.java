@@ -128,6 +128,7 @@ import org.apache.cassandra.exceptions.WriteTimeoutException;
 import org.apache.cassandra.gms.Gossiper;
 import org.apache.cassandra.hints.Hint;
 import org.apache.cassandra.hints.HintsService;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.locator.AbstractReplicationStrategy;
 import org.apache.cassandra.locator.DynamicEndpointSnitch;
 import org.apache.cassandra.locator.EndpointsForToken;
@@ -2646,6 +2647,9 @@ public class StorageProxy implements StorageProxyMBean
     /** Inline reads (see {@link ShardReads#isInline}) that had to wait, e.g. a dropped local read: the event
      *  loop is freed, and the read finishes on the request pool. */
     private static final Counter inlineReadsResumed = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsResumed"));
+    /** Inline local reads that reached storage not in memory, gave up the event loop and were redone on
+     *  {@link Stage#READ}. Chunk-cache misses and table read latencies include these aborted attempts. */
+    private static final Counter inlineReadsWouldBlock = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsWouldBlock"));
 
     @VisibleForTesting
     public static long asyncReadsImmediateCount() { return asyncReadsImmediate.getCount(); }
@@ -2653,6 +2657,8 @@ public class StorageProxy implements StorageProxyMBean
     public static long asyncReadsResumedCount() { return asyncReadsResumed.getCount(); }
     @VisibleForTesting
     public static long inlineReadsResumedCount() { return inlineReadsResumed.getCount(); }
+    @VisibleForTesting
+    public static long inlineReadsWouldBlockCount() { return inlineReadsWouldBlock.getCount(); }
 
     /**
      * {@link #read}, without parking the calling thread on replica responses when the read allows it: once
@@ -3525,6 +3531,14 @@ public class StorageProxy implements StorageProxyMBean
                      UnfilteredPartitionIterator iterator = command.executeLocally(controller))
                 {
                     response = command.createResponse(iterator, controller.getRepairedDataInfo());
+                }
+                catch (ReadWouldBlockException e)
+                {
+                    // Raised only inline on an event loop; the resources above are closed, so redo the whole read
+                    // where blocking is allowed. execute, not maybeExecuteImmediately, which could run it right here.
+                    inlineReadsWouldBlock.inc();
+                    Stage.READ.execute(this);
+                    return;
                 }
                 catch (RejectException e)
                 {
