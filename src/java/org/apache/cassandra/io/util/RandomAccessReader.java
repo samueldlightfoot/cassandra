@@ -78,6 +78,10 @@ public class RandomAccessReader extends RebufferingInputStream implements FileDa
     private void reBufferAt(long position)
     {
         bufferHolder.release();
+        // If rebuffer throws, nothing released may remain: close() would release it again and a retry would read it.
+        bufferHolder = Rebufferer.EMPTY;
+        buffer = bufferHolder.buffer();
+        bufferHolderOffset = position;
         bufferHolder = rebufferer.rebuffer(position);
         buffer = bufferHolder.buffer();
         long newOffset = bufferHolder.offset();

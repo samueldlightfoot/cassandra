@@ -29,7 +29,9 @@ import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -553,6 +555,99 @@ public class RandomAccessReaderTest
                 assertEquals(expectedSkipped, skipped);
                 numRead += skipped;
             }
+        }
+    }
+
+    @Test
+    public void testFailedRebufferReleasesEachBufferOnceAndRetryReadsTheRightData() throws IOException
+    {
+        ChunkRebufferer source = new ChunkRebufferer();
+        try (RandomAccessReader reader = new RandomAccessReader(source))
+        {
+            assertEquals(0, reader.readByte());
+            source.fail = true;
+            try
+            {
+                reader.seek(16);
+                fail("rebuffer should have thrown");
+            }
+            catch (IllegalStateException expected)
+            {
+            }
+            source.fail = false;
+            assertEquals(16, reader.readByte());
+        }
+        assertEquals(2, source.holders.size());
+        for (ChunkRebufferer.Holder h : source.holders)
+            assertEquals("releases of the buffer at " + h.offset, 1, h.releases);
+    }
+
+    /** 32-byte file where byte i is i, served in 8-byte chunks; counts releases per chunk handed out. */
+    private static class ChunkRebufferer implements Rebufferer
+    {
+        static final int CHUNK = 8, LENGTH = 32;
+        final List<Holder> holders = new ArrayList<>();
+        boolean fail;
+
+        static class Holder implements BufferHolder
+        {
+            final long offset;
+            final ByteBuffer buffer = ByteBuffer.allocate(CHUNK);
+            int releases;
+
+            Holder(long offset)
+            {
+                this.offset = offset;
+                for (int i = 0; i < CHUNK; i++)
+                    buffer.put(i, (byte) (offset + i));
+            }
+
+            public ByteBuffer buffer()
+            {
+                return buffer;
+            }
+
+            public long offset()
+            {
+                return offset;
+            }
+
+            public void release()
+            {
+                releases++;
+            }
+        }
+
+        public BufferHolder rebuffer(long position)
+        {
+            if (fail)
+                throw new IllegalStateException("rebuffer failed");
+            Holder h = new Holder(position - position % CHUNK);
+            holders.add(h);
+            return h;
+        }
+
+        public ChannelProxy channel()
+        {
+            return null;
+        }
+
+        public long fileLength()
+        {
+            return LENGTH;
+        }
+
+        public double getCrcCheckChance()
+        {
+            return 0;
+        }
+
+        public void closeReader()
+        {
+        }
+
+        public void close()
+        {
         }
     }
 }
