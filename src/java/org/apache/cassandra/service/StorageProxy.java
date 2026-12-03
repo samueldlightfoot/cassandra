@@ -3537,6 +3537,7 @@ public class StorageProxy implements StorageProxyMBean
                     // Raised only inline on an event loop; the resources above are closed, so redo the whole read
                     // where blocking is allowed. execute, not maybeExecuteImmediately, which could run it right here.
                     inlineReadsWouldBlock.inc();
+                    MessageParams.reset(); // the redo records its own
                     Stage.READ.execute(this);
                     return;
                 }

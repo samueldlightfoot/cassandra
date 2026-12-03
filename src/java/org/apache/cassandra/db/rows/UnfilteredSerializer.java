@@ -36,6 +36,7 @@ import org.apache.cassandra.io.util.DataInputPlus;
 import org.apache.cassandra.io.util.DataOutputBuffer;
 import org.apache.cassandra.io.util.DataOutputPlus;
 import org.apache.cassandra.io.util.FileDataInput;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.schema.ColumnMetadata;
 import org.apache.cassandra.utils.SearchIterator;
@@ -641,6 +642,10 @@ public class UnfilteredSerializer
             }
 
             return builder.build();
+        }
+        catch (ReadWouldBlockException e)
+        {
+            throw e; // the read gave up on storage mid-row: it is redone elsewhere, the data is not corrupt
         }
         catch (RuntimeException | AssertionError e)
         {

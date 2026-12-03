@@ -43,7 +43,20 @@ public final class ReadWouldBlockException extends RuntimeException
     // Preallocated and stackless: thrown on every chunk-cache miss in scope, so it must cost no allocation.
     public static final ReadWouldBlockException INSTANCE = new ReadWouldBlockException();
 
-    private static final FastThreadLocal<Boolean> IN_SCOPE = new FastThreadLocal<>();
+    private static final class State
+    {
+        boolean inScope;
+        boolean gaveUp;
+    }
+
+    private static final FastThreadLocal<State> STATE = new FastThreadLocal<>()
+    {
+        @Override
+        protected State initialValue()
+        {
+            return new State();
+        }
+    };
 
     private ReadWouldBlockException()
     {
@@ -53,24 +66,44 @@ public final class ReadWouldBlockException extends RuntimeException
     /** Until {@link #exitScope()}, reads on this thread throw {@link #INSTANCE} instead of loading from storage. */
     public static void enterScope()
     {
-        IN_SCOPE.set(Boolean.TRUE);
+        State s = STATE.get();
+        s.inScope = true;
+        s.gaveUp = false;
     }
 
     public static void exitScope()
     {
-        IN_SCOPE.set(Boolean.FALSE);
+        State s = STATE.get();
+        s.inScope = false;
+        s.gaveUp = false;
     }
 
     public static boolean inScope()
     {
-        return ENABLED && IN_SCOPE.get() == Boolean.TRUE;
+        return ENABLED && STATE.get().inScope;
+    }
+
+    /**
+     * True while the read on this thread is unwinding after giving up. It is redone elsewhere and records its own
+     * metrics and warnings, so the abandoned attempt must not.
+     */
+    public static boolean gaveUp()
+    {
+        return ENABLED && STATE.get().gaveUp;
+    }
+
+    /** Marks this thread's read as given up; throw the result. */
+    public static ReadWouldBlockException giveUp()
+    {
+        STATE.get().gaveUp = true;
+        return INSTANCE;
     }
 
     /** Throws if this thread must not block on storage. */
     public static void checkMayBlock()
     {
         if (inScope())
-            throw INSTANCE;
+            throw giveUp();
     }
 
     /** At the file read itself: reaching it in scope means a path the rebufferer checks miss. Counted, then refused. */
@@ -79,7 +112,7 @@ public final class ReadWouldBlockException extends RuntimeException
         if (inScope())
         {
             Tripwire.uncheckedStorageReads.inc();
-            throw INSTANCE;
+            throw giveUp();
         }
     }
 

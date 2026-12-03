@@ -81,6 +81,7 @@ import org.apache.cassandra.io.IVersionedSerializer;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.io.util.DataInputPlus;
 import org.apache.cassandra.io.util.DataOutputPlus;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.metrics.TCMMetrics;
 import org.apache.cassandra.metrics.TableMetrics;
@@ -714,6 +715,9 @@ public abstract class ReadCommand extends AbstractReadQuery
             @Override
             public void onClose()
             {
+                if (ReadWouldBlockException.gaveUp())
+                    return;
+
                 recordLatency(metric, nanoTime() - startTimeNanos);
 
                 metric.tombstoneScannedHistogram.update(tombstones);

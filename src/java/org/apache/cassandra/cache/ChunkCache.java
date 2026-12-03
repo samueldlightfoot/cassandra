@@ -260,7 +260,7 @@ public class ChunkCache implements CacheLoader<ChunkCache.Key, ChunkCache.Buffer
         {
             Buffer buf = cache.getIfPresent(new Key(source, pageAlignedPos));
             if (buf == null || (buf = buf.reference()) == null)
-                throw ReadWouldBlockException.INSTANCE;
+                throw ReadWouldBlockException.giveUp();
             return buf;
         }
 

@@ -97,6 +97,40 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         coldThenWarm("bti", " AND caching = {'keys': 'ALL', 'rows_per_partition': 'ALL'}");
     }
 
+    /** The default warning path (read thresholds off): the abandoned attempt must not warn as well as the redo. */
+    @Test
+    public void aTombstoneWarningCountedBeforeGivingUpIsSentOnce() throws Throwable
+    {
+        try (Cluster cluster = cluster("bti", "1GiB", c -> c.set("read_thresholds_enabled", false).set("tombstone_warn_threshold", 5));
+             com.datastax.driver.core.Cluster driver = driver(cluster);
+             Session session = driver.connect())
+        {
+            session.execute("CREATE KEYSPACE IF NOT EXISTS ks WITH replication = {'class':'SimpleStrategy','replication_factor':3}");
+            session.execute("CREATE TABLE ks.wide (k int, c int, v text, PRIMARY KEY (k, c)) WITH compression = {'enabled': false}");
+            PreparedStatement insert = session.prepare("INSERT INTO ks.wide (k, c, v) VALUES (?, ?, ?)");
+            String filler = "x".repeat(200);
+            for (int c = 0; c < 2000; c++)
+                session.execute(insert.bind(1, c, filler + c).setConsistencyLevel(ConsistencyLevel.ALL));
+            PreparedStatement delete = session.prepare("DELETE FROM ks.wide WHERE k = ? AND c = ?");
+            for (int c = 0; c < 20; c++)
+                session.execute(delete.bind(1, c).setConsistencyLevel(ConsistencyLevel.ALL));
+            cluster.forEach(i -> i.flush("ks"));
+            cluster.get(1).runOnInstance(() -> ChunkCache.instance.clear());
+
+            // Caches the partition's first data chunk only: its 20 tombstones and the first live row
+            PreparedStatement first = session.prepare("SELECT c FROM ks.wide WHERE k = ? LIMIT 1");
+            assertEquals(20, session.execute(first.bind(1).setConsistencyLevel(ConsistencyLevel.QUORUM)).one().getInt(0));
+
+            long before = wouldBlock(cluster);
+            PreparedStatement all = session.prepare("SELECT c FROM ks.wide WHERE k = ?");
+            ResultSet rs = session.execute(all.bind(1).setConsistencyLevel(ConsistencyLevel.ONE).setFetchSize(5000));
+            assertEquals(1980, rs.all().size());
+            assertTrue("the read must count the tombstones, then give up on a later chunk", wouldBlock(cluster) > before);
+            List<String> warnings = rs.getExecutionInfo().getWarnings();
+            assertEquals(warnings.toString(), 1, warnings.size());
+        }
+    }
+
     @Test
     public void btiGiveUpInsideAnIndexedPartitionReleasesItsBuffers() throws Throwable
     {
