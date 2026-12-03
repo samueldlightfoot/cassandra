@@ -1,0 +1,18 @@
+Waiting for add_subnet (network: 12889059) ...
+Waiting for add_subnet (network: 12889059) ... done
+host check 1: tpc-cass bogomips= want=4393*
+Waiting for delete_server (server: 178672241) ...
+Waiting for delete_server (server: 178672241) ... done
+host check 2: tpc-cass bogomips= want=4393*
+Waiting for delete_server (server: 178673206) ...
+Waiting for delete_server (server: 178673206) ... done
+host check 3: tpc-cass bogomips=4393.83 want=4393*
+tpc-cass public=65.109.225.139 private=10.0.0.2 type=ccx63
+tpc-lg1 public=65.109.236.216 private=10.0.0.3 type=ccx43
+tpc-lg2 public=65.109.237.91 private=10.0.0.4 type=ccx43
+tpc-lg3 public=157.180.26.96 private=10.0.0.5 type=ccx43
+tpc-lg4 public=46.62.147.55 private=10.0.0.6 type=ccx43
+tpc-lg5 public=5.222.28.203 private=10.0.0.7 type=ccx43
+tpc-lg6 public=5.222.17.216 private=10.0.0.8 type=ccx43
+tpc-lg7 public=5.222.59.15 private=10.0.0.9 type=ccx43
+tpc-lg8 public=5.222.62.179 private=10.0.0.10 type=ccx43

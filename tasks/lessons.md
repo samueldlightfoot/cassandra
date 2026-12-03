@@ -424,3 +424,24 @@ cl3's ccx43 drew a different EPYC-Milan host (BogoMIPS 4792.8, `erms fsrm`) than
 showed `ss -tin` (per-socket TCP info) causing a 63 ms p99 second. **Rules:** compare host fingerprints (BogoMIPS,
 CPU flags) before trusting a cross-run comparison; any diagnostic that walks every socket or thread runs outside the
 measured window, and a new instrument's first run is checked second-by-second against the step's timeline.
+
+## A guard must tell "no reading" from "wrong reading" (2026-12-02, q1)
+The host guard treated an empty BogoMIPS (node unreachable) as a host mismatch and paid for two more ccx63 nodes.
+Cause: the orchestrator's ssh key from the previous run was left registered and reused. Rule: every check that
+spends money on a retry must stop on a missing measurement; teardown deletes every resource it created, keys included.
+
+## Check a hardware explanation against the workload's own counters (2026-12-02, q1)
+I blamed a "3× slower" cpuset on a microbenchmark number; Cassandra's CPU per read on it matched the previous node.
+The user asked whether it was really the platform. Rule: before attributing a result to hardware, show the workload
+itself paying for it (CPU per op, instructions per op) — a calibration kernel is a hint, not evidence.
+
+## Stop rules must use the units the design actually controls (2026-12-02, q2)
+The baseline range was absolute reads/s for 8 vCPU, but core points come from per-instance L3 layouts (6 vCPU on
+q2). Rule: any threshold on a quantity that scales with a free design variable is written per unit of it (per vCPU).
+
+## A capacity rule must be checked against real per-run scatter before it gates a paid run (2026-12-03)
+Rev 4's "cliff" capacity was in practice a 50 ms p99 cap on one 60 s window; q4 showed that p99 scatters 2–6× at one
+rate, wider than the 3% search step, so the pilot stop fired on rule noise. Each relaunch fixed the previous stop and
+met a new one; the user stopped the work at ≈ €71. Rule: before any paid launch, replay every stop rule and the
+capacity definition against real per-run data from earlier runs (not a model with assumed noise), and say up front
+how many launches the budget allows before stopping to rethink.

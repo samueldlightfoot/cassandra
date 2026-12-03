@@ -1,0 +1,21 @@
+Waiting for add_subnet (network: 12890188) ...
+Waiting for add_subnet (network: 12890188) ... done
+host check: tpc-cass bogomips=4799.99 want=4393*
+Waiting for delete_server (server: 178704525) ...
+Waiting for delete_server (server: 178704525) ... done
+host check: tpc-cass bogomips=4792.80 want=4393*
+Waiting for delete_server (server: 178704692) ...
+Waiting for delete_server (server: 178704692) ... done
+host check: tpc-cass bogomips=4393.82 want=4393*
+cpu check: l2 n=48 ops_per_s=7285140890 per_cpu=151773769 cpus=0:94379827,1:514313011,2:204824576,3:468586496,4:67585229,5:68856627,6:67146138,7:66333082,8:66777907,9:65822515,10:67962266,11:68344013,12:63582208,13:63816090,14:63882854,15:64275046,16:63641190,17:64079462,18:675960013,19:102316851,20:69064704,21:70294323,22:449571021,23:91862016,24:69532058,25:69842739,26:63935898,27:63891661,28:63097651,29:64493363,30:308985242,31:82391040,32:558625178,33:94004224,34:76556493,35:201170330,36:69476557,37:69764506,38:70073549,39:69818163,40:98825830,41:580700365,42:581886566,43:101432115,44:65499955,45:65955635,46:65714995,47:66189312
+cpu check: median 69532058 slow (fraction of median): none
+node qualified on try 3
+tpc-cass public=65.109.225.139 private=10.0.0.2 type=ccx63
+tpc-lg1 public=65.109.236.216 private=10.0.0.3 type=ccx43
+tpc-lg2 public=65.109.237.91 private=10.0.0.4 type=ccx43
+tpc-lg3 public=157.180.26.96 private=10.0.0.5 type=ccx43
+tpc-lg4 public=46.62.147.55 private=10.0.0.6 type=ccx43
+tpc-lg5 public=5.222.28.203 private=10.0.0.7 type=ccx43
+tpc-lg6 public=5.222.17.216 private=10.0.0.8 type=ccx43
+tpc-lg7 public=5.222.59.15 private=10.0.0.9 type=ccx43
+tpc-lg8 public=5.222.62.179 private=10.0.0.10 type=ccx43

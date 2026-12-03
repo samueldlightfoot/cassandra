@@ -1,0 +1,42 @@
+2026-12-02T17:55:55Z tpc-lg1 rps: ffff ffff 0000
+2026-12-02T17:55:56Z tpc-lg2 rps: ffff ffff 0000
+2026-12-02T17:55:56Z tpc-lg3 rps: ffff ffff 0000
+2026-12-02T17:55:56Z tpc-lg4 rps: ffff ffff 0000
+2026-12-02T17:55:57Z tpc-lg5 rps: ffff ffff 0000
+2026-12-02T17:55:57Z tpc-lg6 rps: ffff ffff 0000
+2026-12-02T17:55:57Z tpc-lg7 rps: ffff ffff 0000
+2026-12-02T17:55:58Z tpc-lg8 rps: ffff ffff 0000
+2026-12-02T17:55:58Z PHASE Q
+2026-12-02T17:59:13Z sets {'hk': '0,1,2,3,4,5,6,7', 'low': '8,9,10,11,12,13', 'top': '8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,44,45,46,47'} H {'low': 409570714.0, 'top': 2588310118.0}
+2026-12-02T18:00:11Z arm head seda : up pid=19290 cpus=8-13 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw=32 shards=6 cpus=6
+2026-12-02T18:00:36Z fill R pass 1 at 150000/s: partitions=491174 sstables=0
+2026-12-02T18:01:19Z step Q/low/A1/warm/w55333 R offered=55333 completed=55348 p99=0.92 cpu/op=59.4us lg=22% hk=4% steady=True ok=True invalid=[]
+2026-12-02T18:02:01Z step Q/low/A1/warm/w110666 R offered=110666 completed=111107 p99=0.99 cpu/op=45.2us lg=29% hk=6% steady=True ok=True invalid=[]
+2026-12-02T18:02:44Z step Q/low/A1/warm/w166000 R offered=166000 completed=166661 p99=1.64 cpu/op=33.8us lg=36% hk=5% steady=True ok=True invalid=[]
+2026-12-02T18:03:59Z step Q/low/ref/r200000 R offered=200000 completed=200013 p99=3.25 cpu/op=29.3us lg=34% hk=8% steady=True ok=True invalid=[]
+2026-12-02T18:05:13Z step Q/low/A1/o332000-1 R offered=332000 completed=327611 p99=1617.51 cpu/op=18.3us lg=24% hk=4% steady=False ok=False invalid=[]
+2026-12-02T18:05:13Z Q/low/A1: backlog at 332000 (p99 1618 ms), restarting the arm
+2026-12-02T18:05:46Z arm head seda : up pid=59000 cpus=8-13 tree=/root/trees/head | proof jar_md5=16a2d65a9a3f8f8429409526655e29b8 tree=head flags=seda overrides= cmdline_flags=-Dcassandra.mutation.shard_routing=false,-Dcassandra.tpc.cql_ingress_routing=false,-Dcassandra.tpc.cql_inline_reads=false | knobs ntr=128 cr= cw= shards=6 cpus=6
+2026-12-02T18:06:11Z fill R pass 1 at 150000/s: partitions=482568 sstables=0
+2026-12-02T18:06:34Z fill R pass 2 at 75000/s: partitions=500016 sstables=0
+2026-12-02T18:07:17Z step Q/low/A1/warm/w48115 R offered=48115 completed=48192 p99=0.59 cpu/op=59.7us lg=21% hk=4% steady=True ok=True invalid=[]
+2026-12-02T18:08:00Z step Q/low/A1/warm/w96231 R offered=96231 completed=96372 p99=0.89 cpu/op=50.1us lg=31% hk=8% steady=True ok=True invalid=[]
+2026-12-02T18:08:42Z step Q/low/A1/warm/w144347 R offered=144347 completed=145443 p99=1.45 cpu/op=38.3us lg=26% hk=12% steady=True ok=True invalid=[]
+2026-12-02T18:09:57Z step Q/low/A1/o288695-1 R offered=288695 completed=290680 p99=23.56 cpu/op=20.6us lg=23% hk=5% steady=True ok=False invalid=[]
+2026-12-02T18:11:12Z step Q/low/A1/o310347-1 R offered=310347 completed=313215 p99=88.51 cpu/op=19.1us lg=20% hk=4% steady=True ok=False invalid=[]
+2026-12-02T18:12:27Z step Q/low/A1/o299521-1 R offered=299521 completed=301497 p99=82.56 cpu/op=19.9us lg=24% hk=4% steady=True ok=False invalid=[]
+2026-12-02T18:13:42Z step Q/low/A1/o294108-1 R offered=294108 completed=295994 p99=57.70 cpu/op=20.3us lg=24% hk=4% steady=True ok=False invalid=[]
+2026-12-02T18:14:56Z step Q/low/A1/o294108-2 R offered=294108 completed=296010 p99=24.52 cpu/op=20.3us lg=23% hk=5% steady=True ok=False invalid=[]
+2026-12-02T18:16:11Z step Q/low/A1/o288695-2 R offered=288695 completed=290597 p99=29.04 cpu/op=20.6us lg=28% hk=3% steady=True ok=False invalid=[]
+2026-12-02T18:16:11Z CAPACITY Q/low/A1: 288695 (runs {'288695': [True, True], '294108': [False, True], '299521': [False], '310347': [False], '332000': [False]})
+2026-12-02T18:16:11Z PHASE Q FAILED: baseline differs: low trunk capacity 288695 outside (310000, 520000)
+Traceback (most recent call last):
+  File "/root/work/rig/drive.py", line 1044, in <module>
+    PHASES[ph]()
+  File "/root/work/rig/drive.py", line 1002, in phaseQ
+    stop(f"baseline differs: low trunk capacity {a1} outside {Q_BASELINE}")
+  File "/root/work/rig/drive.py", line 995, in stop
+    record("q_stop", reason=why); raise StopRule(why)
+                                  ^^^^^^^^^^^^^^^^^^^
+StopRule: baseline differs: low trunk capacity 288695 outside (310000, 520000)
+

@@ -96,3 +96,57 @@ warm-up. 6. Deep overload (GC spiral, millions queued) poisoned following steps 
   queue growth), or retest any rung within ±20% of the bound. (4) Pilot: three repeats of one rung must agree
   within half the smallest effect the verdict needs (G ≥ 1.15 → ≤ 7%).
 - Cost basis (live hel1 gross): ccx63 €1.39/h, ccx43 €0.45/h; Phase 0 ≈ 1.5 h; each restart-grid config ≈ 4.5 min.
+
+## Run q1 (rev 4, 2026-12-02) — stopped after the first search; the search design, not the box (corrected)
+Rig 13:41–14:24Z (ccx63 + 8 × ccx43; host guard passed on the 3rd node after an ssh-key fault, see progress).
+- **The node was not slow for Cassandra.** CPU per read at ~360k: q1 22.0 µs vs rev 3 21.6 µs (both cpusets 99–100%).
+  The `calib l2` figure for the low cpuset (63M ops/s per CPU vs ≈ 178M on the VM's other CPUs and 216M on rev 3's
+  node) is contradicted by that and stays unexplained; a first report called the cpuset "3× slower" — withdrawn.
+  A hardware gate should use Cassandra's own CPU per read at a fixed low rate, not the microbenchmark.
+- **Same rate, same CPU cost, 10× the p99** (361k: 45.9 / 51.7 ms vs rev 3's 4.3 ms at 363k). Every q1 rung ran
+  straight after a failed, deeply backlogged one: the first rung (est 415k) sat above the edge (p99 7 s) and its
+  automatic 90 s re-run prolonged the overload; no restart followed (completed 97% ≥ the 90% deep-overload test).
+  GC time 0.4–0.5% vs rev 3's 0.14%. Rev 3's searches climbed from below, so most rungs followed passing ones.
+- **Search gap:** the confirm retest at 361k failed (51.7 ms) with no lower rung run, so the search returned no
+  capacity and the baseline rule stopped the run. Fixes (offline): start below the expected edge; restart the arm after
+  any rung whose p99 exceeds 1 s; keep descending when a confirm retest fails.
+- No data valid for the verdict. Raw: `results/q1/`.
+
+## Run q2 (rev 4 + q1 fixes, 2026-12-02) — stopped by an unscaled baseline rule
+Rig 17:50–18:18Z. Qualification: nodes 1–2 on the newer host type (BogoMIPS 4799.99, 4792.80), node 3 qualified
+(4393.82; all-CPU calib: most CPUs 64–69M, a few 200–514M — erratic, so H(N) from `calib l2` is not trustworthy).
+- **Layout chose 6 and 22 vCPU, not 8 and 32:** L3 groups [8 | 6 | 12 | 18 | 4]; housekeeping took the 8, and the
+  rule (whole groups, ratio near 4, low near 8) gave low = 6 (CPUs 8–13), top = 22.
+- **Search worked:** low trunk 288,695 reads/s confirmed in 7 rungs (294k passed once, failed once), no deep backlog,
+  no restart needed; p99 at the edge 23–29 ms. Reference CPU per read normal (33.8 µs at 166k warm).
+- **Stop:** baseline range 310–520k was written for 8 vCPU and not scaled; 6 vCPU gave 288.7k (48.1k per vCPU vs
+  rev 3's 56k at 8 vCPU) → "baseline differs". My rule error: pick_points can choose other sizes (runbook: layouts
+  differ per instance), so a baseline must be per vCPU.
+
+## Run q3 (2026-12-03): stopped at provisioning, host type
+
+All four ccx63 nodes created landed on the 4800 BogoMIPS host type; HOST_BOGOMIPS=4393 rejected each, so no loadgen
+was created. ≈ €5.6. Across q1–q3, 8 of 11 ccx63 nodes were the 4800 type (all 4 today): hel1 mostly hands out that host,
+and pinning the 4393 type (rev 3's) costs a node-hour per miss. The verdict is trunk-vs-branch on one node, so the
+host type need not match rev 3; only the baseline range (calibrated on 4393) assumed it.
+
+## Run q4 (2026-12-03): stopped at the pilot, capacity by the p99 cap is too noisy
+Node on the 4800 host (CPU check passed first try); layout gave low 6 vCPU (42–47), top 30 vCPU. Reference gate
+passed (38.2 µs/read at 150k ≤ 45). Low trunk searches: 249,000 / 230,651 / 230,651 → spread 1.080 > 1.07 → stop.
+≈ €5.1 (one billed hour for node + 8 loadgens).
+
+| rate | A1 p99 (ms) | A2 p99 | A3 p99 | p50 range |
+|---|---|---|---|---|
+| 227k | – | 15.1 | 36.5 | 3.0–3.5 |
+| 231k | – | 16.6, 15.8 | 43.2, 22.4 | 3.2–3.9 |
+| 234k | – | 65.0, 24.0 | 53.3, 38.8 | 3.7–4.5 |
+| 249k | 22.9, 31.8 | – | – | 4.3–4.6 |
+| 254k | 139.9, 22.2 | – | – | 4.8–4.9 |
+
+- **Throughput never fell short:** completed ≥ offered at every rung up to 286k. The binding limit was the 50 ms p99
+  cap, not a throughput cliff; the "cliff" capacity measured a p99-defined edge where p99 climbs steeply.
+- **p99 of one 60 s window scatters 2–6× at one rate** (234k: 24–65 ms; 254k: 22–140 ms), so pass/fail at the cap
+  flips within the 3% search step and the capacity resolves no better than ±4%.
+- **Possible drift on top:** at 234k p50 was 3.7 ms in A2 and 4.3–4.5 ms in A3 ten minutes later, with identical
+  CPU per read (25.5 µs). Three searches cannot separate this from noise.
+- Consequence: a p99-cap capacity cannot resolve the ≈10% gain differences the verdict needs, on this rig.

@@ -161,3 +161,28 @@ Estimate ≈ 6.5 h (≈ 2.5 h early exit after A). Re-arm a watcher with stall d
   connection count drives the tail at both 8 and 32 vCPU (findings §Outcome). User: **stop the experiment**.
 - 18:56Z teardown verified; watchdog retired; results archived (15 MB, no .hlog) and fetched; tpc-orch + key
   deleted; Hetzner empty (only mac-ed25519). Day's spend ≈ €35. Check loop + monitors cancelled.
+- 2026-12-02: rev 4 drafted (task_plan top) from user decisions: 64 conns total, cliff capacity, reads low+top. Awaiting review before implementation.
+- 2026-12-02: rev 4 FROZEN (user-approved). Offline build started.
+- 2026-12-02: rev 4 built offline (phase Q, cliff search, verdict) and proven by replay + mock (task_plan §Revision 4 notes). Branch jar rebuilt at fork HEAD. Ready to launch q1.
+- 2026-12-02 13:39Z: q1 launched. Host checks 1–2 read an empty BogoMIPS: the orchestrator could not ssh to the node
+  because the `tpc-orch` ssh key from cl3b's orchestrator was never deleted, and launch.sh reused it. Two ccx63 nodes
+  re-created for nothing (≈ €2.8). Fixed live: key re-registered from the new orchestrator and appended to node 3 →
+  check 3 passed (4393.83). Fixed in rig for later runs: launch.sh always re-registers the key; provision.sh stops
+  on an unreachable node instead of re-creating it.
+- 2026-12-02 14:22Z: q1 STOPPED by the baseline rule after the first low search (capacity None). Causes: low cpuset
+  3× slow in H(N) on this instance; search returned None when its confirm retest failed. Teardown verified 14:24:15;
+  orch + tpc-orch key deleted; account empty (servers, networks; key list = mac only). Results 1.1 GB → results/q1/.
+  Cost ≈ 3 × ccx63 (€4.2, two lost to the key fault) + 8 × ccx43 (€3.6) ≈ €7.8.
+- 2026-12-02: q1 diagnosis corrected: CPU per read matched rev 3 (22.0 vs 21.6 µs), so the 'slow cpuset' (calib l2) claim is withdrawn; the cause is the search (overloaded start, no restart after backlogged rungs, retest gap).
+- 2026-12-02: q1 fixes built and mocked (node CPU-evenness qualification, reference CPU gate, search: start below the edge, 3% repeat steps, restart after deep backlogs, continue below a failed confirm). task_plan §Revision 4 'Changes after q1'. Docker stopped again. Not launched.
+- 2026-12-02 17:50–18:18Z: q2 stopped by the baseline rule (unscaled for the 6-vCPU low point the layout forced).
+  Two nodes rejected on host type before loadgens. Teardown verified 18:18:23; orch + key deleted; account empty.
+  ≈ €7.8 (3 × ccx63 + 8 × ccx43 + orch). Core-scaling question total ≈ €60 (rev 3 €35, client-gap €9.3, q1 €7.8, q2 €7.8).
+
+## 2026-12-03 q3
+- Rig: per-vCPU baseline/estimate/reference gate; verdict without H, renamed "inline reads gain grows with cores"; mock incl. q2 layout passes (task_plan "Changes after q2").
+- First launch attempts failed: Mac on an IPv6-only hotspot (CLAT46), large ssh transfers broke ("Result too large"); on Wi-Fi rsync works, launch.sh unchanged.
+- 09:32Z q3 launched (watchdog 3.5 h), provisioning.
+- 09:36Z q3 STOPPED before any loadgen: all 4 ccx63 nodes on the 4800 BogoMIPS host type (want 4393). Teardown verified; orchestrator + tpc-orch key deleted 09:41Z. Cost ≈ 4 × €1.39 + orch ≈ €5.6 (question total ≈ €66). Host types seen 2026-12-02/03: 8 of 11 ccx63 on 4800.
+- 10:29Z q4 STOPPED at the pilot: low trunk 249,000 / 230,651 / 230,651 (spread 1.08). Teardown verified, orchestrator + key deleted 10:40Z. ≈ €5.1 (question total ≈ €71). See findings §Run q4: p99-cap edge is the noise source.
+- 10:45Z USER STOPPED core-scaling ("No, shut down all. This is not working."). Verified: Hetzner account empty (only mac-ed25519 key), no crons, no local containers. Rig changes since fork commit 107b142a38 not mirrored.

@@ -26,3 +26,6 @@
   verified 12:34:34; tpc-orch deleted 12:5xZ; account empty (servers and networks). ≈ €2.3. Results (pcaps, 644 MB)
   → results/cl3b/; pcap_report.json written. Verdicts → findings §Run cl3b: D1 spread (p99 too noisy), D2 no effect.
   My first wait loop failed silently (zsh didn't split `$O`); the run was unaffected. Day ≈ €9.3.
+- 2026-12-02: net1 (platform vs server, direction) pre-registered (task_plan §Run net1); netecho.c, owd.py, phase E,
+  hcap implemented and proven offline (containers, synthetic captures, mock). Not launched.
+- 2026-12-02: net1 PARKED by user decision before launch (€0 spent): side question, not needed for TPC. Tooling kept ready.

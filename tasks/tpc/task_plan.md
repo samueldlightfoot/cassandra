@@ -16,21 +16,21 @@ place by measurement. PoC first, on the fork, before any CEP (`planning/phase-4-
 - [x] **R1** — async coordinator for reads, committed `128a353692`; gate passed at QUORUM (`i3-read-chain/` §7)
 - [x] R1 config control (`i3-read-chain/` §8): pool not the cap; R1 gain is latency under load + CPU below knee, capacity +14–17%
 - [x] Independent state-of-program assessment vs DSE 6 / ANCS'19 (`state-assessment/`): not yet TPC; handoff wins rig-bound; R1 write-up overstates capacity (rate = offered)
-- [~] Core scaling 8→32 vCPU (`core-scaling/`): STOPPED 2026-12-01 before a verdict — connection-count confound
-      found (fixed total connections needed); low-point SEDA grid valid. Rerun needs a re-frozen design — gates R2
+- [x] Core scaling 8→32 vCPU (`core-scaling/`): STOPPED BY USER 2026-12-03, no verdict, ≈ €71 total. Rev 4 runs q1–q4
+      each stopped pre-verdict (search bug, unscaled baseline, host type, pilot noise). q4: capacity by a 50 ms p99
+      cap resolves only ±4% on Hetzner cloud (single-window p99 scatters 2–6× at one rate); throughput never fell short.
 - [~] Client latency gap (`client-latency-gap/`, 2026-12-02, ≈ €9.3 over 4 launches): not the client; below saturation
       256 vs 64 conns add ≈ 3.5 ms p99 at 220k. Median: ≈ ⅓ server socket path, the rest between the hosts' NICs
-      (packets per read +50%). Inline reads do not remove it (c64 p99 −45% though). Open: Cassandra-free network test
+      (packets per read +50%). Inline reads do not remove it (c64 p99 −45% though). Cassandra-free network test parked (built, not run)
 - [ ] **R2** — suspendable local read (chunk-cache miss → continuation, small I/O pool now, io_uring later)
 - [ ] **R3** — run-to-completion on the arrival thread for anything not suspended (generalise `cql_inline_reads`)
 - [ ] **R4** *(conditional)* — data ownership / shard-aware client, only if it adds to R3
 
 ## Next action
-User stopped the core-scaling experiment (2026-12-01) after the connection-count confound. Results and the rerun
-requirements: `core-scaling/findings.md` §Outcome. Client latency gap (2026-12-02): the connection cost is mostly packet-rate time outside Cassandra; TPC's arrival-thread
-execution does not reach it (`client-latency-gap/` §Run cl3b). Next: a Cassandra-free network test (net1) to split the
-platform from the server's send/receive path, then re-freeze core scaling with fixed connections. Paid runs follow
-`~/repos/agent-common/rig/cloud.md` §Cost discipline. Nothing is running on Hetzner.
+Core-scaling work STOPPED by the user on 2026-12-03 ("this is not working"), after four rev-4 launches with no verdict
+(`core-scaling/findings.md` §Run q1–q4). Untested ideas, not approved: closed-loop max throughput instead of a p99
+edge (≈ €10/run on cloud); a dedicated AX162 (≈ €300/run incl. setup) only if trunk repeats still disagree > 3%.
+Next step is the user's call. Nothing is running on Hetzner; no crons; local Docker empty.
 
 ## Standing rules
 Lessons: `../lessons.md`. Rig: `~/repos/agent-common/rig/cloud.md`. Each rig's `deploy.sh` finds the Cassandra tree

@@ -1,0 +1,13 @@
+Waiting for add_subnet (network: 12891765) ...
+Waiting for add_subnet (network: 12891765) ... done
+host check: tpc-cass bogomips=4800.00 want=4393*
+Waiting for delete_server (server: 178799153) ...
+Waiting for delete_server (server: 178799153) ... done
+host check: tpc-cass bogomips=4799.99 want=4393*
+Waiting for delete_server (server: 178799252) ...
+Waiting for delete_server (server: 178799252) ... done
+host check: tpc-cass bogomips=4799.99 want=4393*
+Waiting for delete_server (server: 178799366) ...
+Waiting for delete_server (server: 178799366) ... done
+host check: tpc-cass bogomips=4799.99 want=4393*
+HOST TYPE NOT MATCHED after 4 nodes

@@ -171,11 +171,13 @@ def fill(mode):
         save(pending_over={})
 
 
+STEP_FIXED = {}   # procs/conns every step uses unless told otherwise (rev 4 holds total connections fixed)
 STEP_N = [0]
 PHASE = ["s"]   # step tags carry the phase, so they never repeat within a run
-def step(cell, label, mode, offered, meas=MEAS, settle=SETTLE, conns_per_vcpu=CONNS_PER_VCPU, sampler=True, procs=None, conns=None):
+def step(cell, label, mode, offered, meas=MEAS, settle=SETTLE, conns_per_vcpu=CONNS_PER_VCPU, sampler=True, procs=None, conns=None, during=None):
     st = state(); cpuset, hk = st["cpuset"], st["hk"]
     L_ = lgs(); offered = int(offered)
+    procs, conns = procs or STEP_FIXED.get("procs"), conns or STEP_FIXED.get("conns")
     P = procs or max(1, min(st.get("max_procs", 4), math.ceil(offered / len(L_) / PROC_CAP[mode])))
     conns = conns or max(1, round(conns_per_vcpu * len(stats.cpus(cpuset)) / (len(L_) * P)))
     each = max(1, offered // (len(L_) * P))
@@ -185,9 +187,11 @@ def step(cell, label, mode, offered, meas=MEAS, settle=SETTLE, conns_per_vcpu=CO
     if sampler:
         node(f"setsid taskset -c {hk} bash /root/rig/sample.sh {settle + 5} {meas - 10} /root/samples/{tag} > /dev/null 2>&1 < /dev/null &")
     dur = settle + meas
-    with ThreadPoolExecutor(len(L_)) as ex:
+    with ThreadPoolExecutor(len(L_) + 1) as ex:
+        side = ex.submit(during, d) if during else None
         list(ex.map(lambda lg: sh(lg, f"bash /root/lgstep.sh {tag} {priv('tpc-cass')} {P} {each} {conns} {THREADS} {K} {dur} {settle} {mode}",
                                   timeout=dur + 300), L_))
+        if side: side.result()
     time.sleep(2)
     with ThreadPoolExecutor(len(L_) + 1) as ex:
         list(ex.map(lambda lg: fetch(lg, f"/root/out/{tag}*", f"{d}/{lg[4:]}"), L_))
@@ -608,7 +612,7 @@ def l_stop(arm, rep, s):
     return None
 
 
-def l_setup(ph, rate, extra):
+def l_setup(ph, rate, extra, start=True):
     """Shared by phases L and M: CPU sets, manifest, a fresh SEDA-default node with the R dataset, ramped warm-up."""
     log(f"PHASE {ph}")
     if len(lgs()) != 4: raise RuntimeError(f"phase {ph} is designed for 4 loadgens, have {len(lgs())}")
@@ -627,7 +631,7 @@ def l_setup(ph, rate, extra):
     record("manifest", **man)
     log(f"sets {sets}")
     set_cpuset(sets["low"])
-    l_arm(ph, "head", "seda", rate)
+    if start: l_arm(ph, "head", "seda", rate)
 
 
 def l_arm(ph, tree, flags, rate):
@@ -724,6 +728,306 @@ def phaseN():
     log("PHASE N done")
 
 
+# ---- phase E: platform or server? (client-latency-gap/task_plan.md §Run net1, pre-registered 2026-12-02) -------------
+E_RATES = (145_000, 220_000)
+E_CONNS = (64, 256)
+E_REQ, E_RESP = 105, 274           # bytes per request / response on the wire in cl3b (one message per segment)
+E_WARM, E_MEAS = 10, 30
+
+
+def hcap(d, delay, secs=2, port=9042):
+    """Headers-only capture of every connection on `port`, on the node and every loadgen at once, `delay` s from now.
+    Matching the same TCP bytes at both ends gives one-way delay per direction (owd.py); the pcaps stay on the
+    orchestrator and are reduced after teardown."""
+    hosts = ["tpc-cass"] + lgs()
+    hk = state()["hk"]
+    def one(h):
+        peer = priv(lgs()[0]) if h == "tpc-cass" else priv("tpc-cass")
+        pin = f"taskset -c {hk} " if h == "tpc-cass" else ""
+        sh(h, f"sleep {delay}; IF=$(ip -o route get {peer} | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p'); rm -f /dev/shm/hcap.*; "
+              f"ip -o route get {peer} | sed -n 's/.* src \\([^ ]*\\).*/\\1/p' > /dev/shm/hcap.ip; nstat -n; {pin}timeout {secs} tcpdump -i $IF -s 96 -B 262144 -w /dev/shm/hcap.pcap 'tcp port {port}' 2> /dev/shm/hcap.log; "
+              f"nstat -z TcpInSegs TcpOutSegs > /dev/shm/hcap.nstat; true", timeout=delay + secs + 120)
+        fetch(h, "/dev/shm/hcap.*", f"{d}/hcap/{h}")
+        sh(h, "rm -f /dev/shm/hcap.*", check=False)
+    with ThreadPoolExecutor(len(hosts)) as ex:
+        list(ex.map(one, hosts))
+
+
+def e_step(label, rate, conns):
+    """Echo step: every loadgen runs one open-loop client with conns/4 connections at rate/4."""
+    L_ = lgs()
+    STEP_N[0] += 1
+    tag = f"{PHASE[0]}{STEP_N[0]:04d}"
+    d = f"{RUN}/E/echo/{label}"
+    os.makedirs(d, exist_ok=True)
+    each_c, each_r, th = conns // len(L_), rate // len(L_), 4
+    cmd = (f"/root/netecho c {priv('tpc-cass')} 9042 {each_c} {th} {each_r} {E_WARM} {E_MEAS} {E_REQ} {E_RESP} "
+           f"> /root/{tag}.json 2> /root/{tag}.err; echo rc=$?")
+    with ThreadPoolExecutor(len(L_) + 1) as ex:
+        cap = ex.submit(hcap, d, 2 + E_WARM + 8)
+        rcs = list(ex.map(lambda lg: sh(lg, cmd, timeout=E_WARM + E_MEAS + 120).strip(), L_))
+        cap.result()
+    per, invalid = {}, []
+    for lg, rc in zip(L_, rcs):
+        out = sh(lg, f"cat /root/{tag}.json /root/{tag}.err", check=False)
+        try:
+            r = json.loads(out.splitlines()[0])
+        except Exception:
+            invalid.append(f"{lg}: no result ({rc}): {out[:200]}"); continue
+        per[lg] = r
+        if rc != "rc=0" or r["received"] != r["sent"]: invalid.append(f"{lg}: {rc}, sent {r['sent']} received {r['received']}")
+        if r["late_sends"] > 0.001 * r["sent"]: invalid.append(f"{lg}: {r['late_sends']} of {r['sent']} sends late > 1 ms")
+    p = lambda k: [r[k] for r in per.values()]
+    s = {"cell": "E/echo", "label": label, "tag": tag, "rate": rate, "conns": conns, "per_lg": per, "invalid": invalid,
+         "p50": sum(p("p50_ms")) / len(per) if per else None, "p99_max": max(p("p99_ms")) if per else None,
+         "client_cpu_max_pct": max(p("thread_cpu_max_pct")) if per else None}
+    json.dump(s, open(f"{d}/summary.json", "w"), indent=1)
+    record("step", **s)
+    log(f"step E/echo/{label} rate={rate} conns={conns}: p50={s['p50'] or float('nan'):.3f} p99max={s['p99_max'] or float('nan'):.3f} "
+        f"client_thread={s['client_cpu_max_pct'] or float('nan'):.0f}% invalid={invalid}")
+    return s
+
+
+def phaseE():
+    """Part 1, no Cassandra: an echo server on Cassandra's CPUs answers the same request/response sizes at the same
+    rates and connection counts. Part 2: trunk at 220k, 64 vs 256 connections, as cl3b part 1. Every step also takes
+    a headers-only capture on all hosts at once (one-way delay per direction)."""
+    rates = (10_000, 15_000) if DRY else E_RATES
+    l_setup("E", 2 * (10_000 if DRY else 145_000), {"rates": rates, "conns": E_CONNS, "sizes": (E_REQ, E_RESP),
+            "netecho_md5": {h: sh(h, "md5sum /root/netecho /root/rig/netecho 2>/dev/null | cut -c1-32").split() for h in ["tpc-cass"] + lgs()}},
+            start=False)
+    st = state()
+    n = len(stats.cpus(st['cpuset']))
+    up = node(f"cp /root/rig/netecho /root/netecho; setsid taskset -c {st['cpuset']} /root/netecho s 9042 {n} "
+              f"{E_REQ} {E_RESP} > /root/netecho.log 2>&1 < /dev/null & sleep 1; ss -Htln '( sport = :9042 )' | wc -l").strip()
+    if up != str(n): raise RuntimeError(f"echo server: {up} listeners on 9042, wanted {n}")
+    log(f"echo server up on {st['cpuset']}: {n} listeners")
+    try:
+        for rep in (1, 2):
+            for rate in rates:
+                for c in E_CONNS:
+                    s = e_step(f"r{rate // 1000}k-c{c}-{rep}", rate, c)
+                    if s["invalid"]:
+                        record("l_stop", reason=f"echo invalid: {s['invalid']}")
+                        raise RuntimeError(f"stop rule: echo step invalid: {s['invalid']}")
+    finally:
+        node("pkill -x netecho; sleep 1; ! pgrep -x netecho", check=False)
+    rate = 20_000 if DRY else N_RATE
+    l_arm("E", "head", "seda", 2 * (10_000 if DRY else 145_000))
+    base = None
+    for rep in (1, 2):
+        for c in (8, 32):
+            s = step("E/head-seda", f"c{8 * c}-{rep}", "R", rate, procs=2, conns=c,
+                     during=lambda d: hcap(d, SETTLE + 20))
+            l_log(f"E head/seda c{8 * c} rep{rep}", 2, c, s)
+            if c == 8 and rep == 1: base = s.get("p99")
+            why = n_stop(0, c, rep, s, base)
+            if why:
+                record("l_stop", reason=why)
+                raise RuntimeError(f"stop rule: {why}")
+    log("PHASE E done")
+
+
+# ---- phase Q: core scaling rev 4 (task_plan.md §Revision 4, frozen 2026-12-02) -----------------------------------------
+Q_LGS, Q_PROCS, Q_CONNS = 8, 2, 64          # 8 loadgens x 2 stress procs x 4 connections = 64 at every point
+Q_UP, Q_TOL, Q_MAX_RUNGS = 1.15, 0.03, 16
+# Per vCPU: the L3 layout decides the low point's size per instance (q2: 6 vCPU).
+Q_LOW_EST_PER_CPU = 51_875                  # rev 3's 8-vCPU defaults capacity at 10 ms (415k) / 8
+# Either host type: the 4800-BogoMIPS host uses ~17% more CPU per read than the 4393 one (client-latency-gap cl3).
+Q_BASELINE_MIN_PER_CPU = 33_000            # 0.8 x the 4800 host's expected ~41k (q2's 4393 node: 48k)
+Q_PILOT_SPREAD = 1.07
+Q_GATE_INVALID = [0]                        # rungs invalid on a loadgen/steal gate; the second stops the run
+Q_RESTART_P99_MS = 1000
+Q_START = 0.80                              # first search per arm and point starts below the expected edge
+Q_UP_REPEAT, Q_REPEAT_START = 1.03, 0.94    # repeats approach the known edge from just below, in 3% steps
+Q_REF_RATE_PER_CPU, Q_REF_CPU_US = 25_000, 45.0   # q1's 4393 node: 35.4 us/read at 207.5k; x1.17 = 41.4
+
+
+def q_ok(s):
+    return bool(s.get("cliff_ok") and s.get("steady") and not s.get("invalid"))
+
+
+def q_arm(cell, tree, flags, rate):
+    """Fresh JVM on the arm with the R dataset, then a ramped warm-up: a single step to 0.5x on a cold JVM queued
+    600k requests in rev 3."""
+    arm(tree, flags); fill("R")
+    for f in (1 / 6, 1 / 3, 1 / 2):
+        step(f"{cell}/warm", f"w{int(f * rate)}", "R", f * rate, settle=10, meas=20)
+
+
+def q_gate(s):
+    bad = [x for x in s.get("invalid", []) if x.startswith(("loadgen busiest", "steal"))]
+    if bad:
+        Q_GATE_INVALID[0] += 1
+        if Q_GATE_INVALID[0] >= 2:
+            raise StopRule(f"loadgen/steal gate failed twice: {bad}")
+
+
+class StopRule(RuntimeError):
+    pass
+
+
+def cliff_search(cell, tree, flags, est, up=None):
+    """Capacity = the highest offered rate the server keeps up with: completed >= 99% of offered, steady, 0 errors,
+    p99 <= 50 ms (sanity cap only). Ramp x1.15 from est until a rung fails (/1.15 while the first rung fails), bisect
+    to <= 3%, then re-run the last pass and the first fail once; capacity = highest rung that passed every time it
+    ran, and ran at least twice. A pass that fails its re-run becomes the upper bound and the search goes on below.
+
+    A deep failed rung's backlog poisons the next rungs (q1: p99 10x rev 3's at the same rate and CPU per read), so the
+    arm restarts (ramped) after any rung with p99 > 1 s or deep overload. A repeat search, whose edge is known, passes
+    up=1.03 and starts just below it, so its failed rungs are shallow. Only a rung that would pass gets the 90 s
+    re-run for unsteadiness."""
+    up = up or Q_UP
+    runs, rungs = {}, []
+    def rung(r):
+        if len(rungs) >= Q_MAX_RUNGS: raise StopRule(f"{cell}: {Q_MAX_RUNGS} rungs without a confirmed capacity")
+        n = len(runs.get(r, [])) + 1
+        s = step(cell, f"o{r}-{n}", "R", r)
+        if s.get("cliff_ok") and not s.get("steady") and not s.get("invalid"):
+            s = step(cell, f"o{r}-{n}-long", "R", r, meas=90)
+        q_gate(s)
+        ok = q_ok(s)
+        runs.setdefault(r, []).append(ok); rungs.append(s)
+        if not ok and not DRY and (overloaded(s) or (s.get("p99") or 0) > Q_RESTART_P99_MS):
+            log(f"{cell}: backlog at {r} (p99 {s.get('p99', 0):.0f} ms), restarting the arm")
+            q_arm(cell, tree, flags, r / up)
+        return ok
+    lo = hi = None; r = int(est)
+    while True:
+        while lo is None or hi is None:
+            if rung(r): lo, r = r, int(r * up)
+            else: hi, r = r, int(r / up)
+        while (hi - lo) / lo > Q_TOL:
+            mid = (lo + hi) // 2
+            if rung(mid): lo = mid
+            else: hi = mid
+        if len(runs[hi]) < 2: rung(hi)                     # confirm the fail
+        if rung(lo): break                                 # confirm the pass
+        hi, lo = lo, max((x for x, v in runs.items() if x < lo and all(v)), default=None)
+        r = int(hi / up)
+    confirmed = [x for x, v in runs.items() if len(v) >= 2 and all(v)]
+    cap = max(confirmed, default=None)
+    done = [s for s in rungs if s["offered"] == cap and q_ok(s)]
+    out = {"cell": cell, "tree": tree, "flags": flags, "capacity": cap,
+           "completed": sum(s["completed"] for s in done) / len(done) if done else None,
+           "runs": {str(k): v for k, v in sorted(runs.items())},
+           "rungs": [(s["label"], s["offered"], s.get("completed"), s.get("p99"), s.get("cliff_ok"), s.get("steady"), s.get("invalid")) for s in rungs]}
+    record("q_capacity", **out)
+    log(f"CAPACITY {cell}: {cap} (runs {out['runs']})")
+    return out
+
+
+def q_verdict(caps, H, n_low, n_top):
+    """caps: {(point, arm, i): capacity} in run order. Rounds pair searches adjacent in time: low (A3, B1), (B2, A4);
+    top (A1, B1), (B2, A2). The inline-reads verdict uses only trunk-vs-branch ratios on one node. E (trunk scaling
+    per vCPU) is reported raw and H-corrected; H is too erratic to decide on, and raw E can only understate SEDA's
+    scaling, so only raw E >= 0.90 is a SEDA verdict."""
+    lowA = [caps[("low", "A", i)] for i in (1, 2, 3, 4)]
+    lowB = [caps[("low", "B", i)] for i in (1, 2)]
+    topA = [caps[("top", "A", i)] for i in (1, 2)]
+    topB = [caps[("top", "B", i)] for i in (1, 2)]
+    if None in lowA + lowB + topA + topB: return {"verdict": "invalid: a search has no capacity", "caps": caps}
+    h = H["top"] / H["low"]
+    low_round_A = [sum(lowA[:3]) / 3, lowA[3]]
+    E = [(topA[r] / low_round_A[r]) / (n_top / n_low) for r in (0, 1)]
+    E_H = [e / h for e in E]
+    G_low = [lowB[0] / lowA[2], lowB[1] / lowA[3]]
+    G_top = [topB[0] / topA[0], topB[1] / topA[1]]
+    ratio = [G_top[r] / G_low[r] for r in (0, 1)]
+    both = lambda f: all(f(r) for r in (0, 1))
+    if both(lambda r: G_top[r] >= 1.15 and ratio[r] >= 1.10): tpc = "inline reads gain grows with cores"
+    elif both(lambda r: G_low[r] >= 1.10 and G_top[r] >= 1.10 and ratio[r] < 1.10): tpc = "constant gain, not scaling"
+    elif both(lambda r: G_top[r] < 1.05): tpc = "no gain"
+    else: tpc = "inconclusive"
+    if both(lambda r: E[r] >= 0.90): seda = "SEDA does not limit scaling"
+    elif both(lambda r: E[r] <= 0.80): seda = "trunk scales sublinearly (SEDA and hardware not separated)"
+    else: seda = "inconclusive"
+    drift = abs(lowA[3] - sum(lowA[:3]) / 3) / (sum(lowA[:3]) / 3)
+    return {"E": E, "E_H": E_H, "G_low": G_low, "G_top": G_top, "G_ratio": ratio, "seda": seda, "tpc": tpc,
+            "drift": drift, "drift_ok": drift <= 0.03, "H_ratio": h}
+
+
+def phaseQ():
+    """Rev 4: reads, low vs top vCPU (≈ 8 / 32, set by the L3 layout), 64 connections at both, trunk (A) vs branch with inline reads (B).
+    Order: low A A A B B, top A B B A, low A (drift). The three first low A searches are the pilot."""
+    log("PHASE Q")
+    if not DRY and len(lgs()) != Q_LGS: raise RuntimeError(f"phase Q needs {Q_LGS} loadgens, have {len(lgs())}")
+    STEP_FIXED.update(procs=Q_PROCS, conns=Q_CONNS // (Q_PROCS * len(lgs())))
+    man = {"lscpu": node("lscpu"), "kernel": node("uname -a"), "java": node("java -version 2>&1"),
+           "bogomips": node("grep -m1 bogomips /proc/cpuinfo"),
+           "siblings": node("cat /sys/devices/system/cpu/cpu*/topology/thread_siblings_list | sort -u"),
+           "trees": node("for t in /root/trees/*; do echo $t $(md5sum $t/build/apache-cassandra-*-SNAPSHOT.jar | cut -c1-32); done"),
+           "loadgens": {lg: sh(lg, "nproc; md5sum /root/ecs-all.jar | cut -c1-32; grep -m1 bogomips /proc/cpuinfo") for lg in lgs()},
+           "connections": Q_CONNS, "procs_per_lg": Q_PROCS}
+    if DRY:
+        sets = json.loads(os.environ["DRY_SETS"])
+    else:
+        g = l3_groups(); man["l3_groups"] = g
+        hkg = next(x for x in g if 0 in x)
+        pts = pick_points([x for x in g if x is not hkg])
+        if pts is None: raise RuntimeError(f"layout {g}: no core points")
+        sets = {"hk": spec(hkg), "low": spec(pts["low"]), "top": spec(pts["top"])}
+    node(f"echo {sets['hk']} > /root/hk && /root/rig/irq.sh {sets['hk']}")
+    save(hk=sets["hk"], sets=sets)
+    H = {}
+    for p in ("low", "top"):
+        cl = " ".join(map(str, stats.cpus(sets[p])))
+        out = node(f"/root/rig/calib l2 {5 if DRY else 20} {cl}").strip()
+        H[p] = float(out.split("ops_per_s=")[1].split()[0])
+    man.update(sets=sets, H=H)
+    json.dump(man, open(f"{RUN}/manifest.json", "w"), indent=1); record("manifest", **man)
+    n_low, n_top = len(stats.cpus(sets["low"])), len(stats.cpus(sets["top"]))
+    log(f"sets {sets} H {H}")
+
+    caps, seq = {}, {}
+    def search(point, a, est):
+        tree, flags = ("head", "seda") if a == "A" else ("branch", "inline")
+        seq[(point, a)] = seq.get((point, a), 0) + 1
+        i = seq[(point, a)]
+        cell = f"Q/{point}/{a}{i}"
+        q_arm(cell, tree, flags, est)
+        if (point, a, i) == ("low", "A", 1) and not DRY:
+            # The node must run Cassandra like the reference node; the calibration kernel alone misled in q1.
+            rate = Q_REF_RATE_PER_CPU * n_low
+            ref = step("Q/low/ref", f"r{rate}", "R", rate)
+            record("q_ref", cpu_us_per_op=ref.get("cpu_us_per_op"), limit=Q_REF_CPU_US, p99=ref.get("p99"))
+            if not (ref.get("cpu_us_per_op") or 99) <= Q_REF_CPU_US:
+                stop(f"node slower than reference: {ref.get('cpu_us_per_op'):.1f} us/read at {rate} > {Q_REF_CPU_US}")
+        c = cliff_search(cell, tree, flags, est, up=None if i == 1 else Q_UP_REPEAT)["capacity"]
+        caps[(point, a, i)] = c
+        return c
+
+    def stop(why):
+        record("q_stop", reason=why); raise StopRule(why)
+
+    below = lambda c: Q_REPEAT_START * c
+    set_cpuset(sets["low"])
+    est = 20_000 if DRY else Q_START * Q_LOW_EST_PER_CPU * n_low
+    a1 = search("low", "A", est)
+    if not DRY and not (a1 and a1 / n_low >= Q_BASELINE_MIN_PER_CPU):
+        stop(f"baseline low: trunk capacity {a1} on {n_low} vCPU below {Q_BASELINE_MIN_PER_CPU} per vCPU")
+    a2 = search("low", "A", below(a1)); a3 = search("low", "A", below(a1))
+    pilot = [a1, a2, a3]
+    if None in pilot or max(pilot) / min(pilot) > Q_PILOT_SPREAD:
+        stop(f"method too noisy: low trunk capacities {pilot} spread > {Q_PILOT_SPREAD}")
+    record("q_pilot", caps=pilot, spread=max(pilot) / min(pilot))
+    lowA = sum(pilot) / 3
+    b1 = search("low", "B", below(lowA)); search("low", "B", below(b1 or lowA))
+
+    set_cpuset(sets["top"])
+    est_top = 0.45 * lowA * n_top / n_low
+    t1 = search("top", "A", est_top)
+    tb = search("top", "B", below(t1 or est_top)); search("top", "B", below(tb or t1 or est_top))
+    search("top", "A", below(t1 or est_top))
+
+    set_cpuset(sets["low"])
+    search("low", "A", below(lowA))
+    v = q_verdict(caps, H, n_low, n_top)
+    record("q_verdict", **{k: v[k] for k in v if k != "caps"}, caps={"/".join(map(str, k)): c for k, c in caps.items()})
+    log(f"VERDICT (pre-registered rule, computed): {v}")
+    log("PHASE Q done")
+
+
 def hold(ph, limit=3600):
     """Operator pause before a phase, rig kept up: wait while <run>/HOLD_<ph> exists. <run>/STOP, or a hold
     longer than `limit`, fails the phase, so master.sh tears the rig down instead of billing an idle fleet."""
@@ -735,7 +1039,7 @@ def hold(ph, limit=3600):
         time.sleep(15)
 
 
-PHASES = {"I": phaseI, "L": phaseL, "M": phaseM, "N": phaseN, "0": phase0, "A": phaseA, "B": phaseB, "C": phaseC, "S": phaseS}
+PHASES = {"I": phaseI, "L": phaseL, "M": phaseM, "N": phaseN, "E": phaseE, "Q": phaseQ, "0": phase0, "A": phaseA, "B": phaseB, "C": phaseC, "S": phaseS}
 
 if __name__ == "__main__":
     for ph in sys.argv[2:]:

@@ -6,6 +6,7 @@ recomputed from the same raw files). Definitions follow core-scaling/task_plan.m
 import glob, json, math, os, re, statistics
 
 P99_BOUND_MS = 10.0
+CLIFF_P99_CAP_MS = 50.0       # rev 4: capacity is the throughput cliff; p99 only a sanity cap
 L = math.log(1.01)
 
 
@@ -329,5 +330,6 @@ def summarize(step_dir, poll_path, mode, offered, cpuset, hk, meas):
     s["steady"] = s["cv"] < 0.05 and s["half_diff"] <= 0.03
     s["gc_flag"] = s["gc_pause_frac"] > 0.01
     s["capacity_ok"] = (s["failures"] == 0 and s["completed"] >= 0.99 * offered and s["p99"] <= P99_BOUND_MS)
+    s["cliff_ok"] = (s["failures"] == 0 and s["completed"] >= 0.99 * offered and s["p99"] <= CLIFF_P99_CAP_MS)
     s["invalid"] = inv
     return s

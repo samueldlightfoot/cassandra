@@ -22,7 +22,7 @@ retry rsync -a --timeout=60 -e "ssh $SSHO" "$HERE/" root@$N:/root/rig/ --exclude
 ssh $SSHO root@$N "cd /root/rig && gcc -O2 -pthread -o c2c c2c.c && gcc -O2 -pthread -o calib calib.c && chmod +x *.sh && echo node ready" || exit 1
 for lg in $(awk '/^tpc-lg/{print $1}' "$HERE/hosts.txt"); do
   H=$(pub $lg)
-  retry rsync -a --checksum --timeout=120 -e "ssh $SSHO" "$W/ecs-all.jar" "$HERE/lgstep.sh" "$HERE/hlog_reduce.py" root@$H:/root/ || exit 1
+  retry rsync -a --checksum --timeout=120 -e "ssh $SSHO" "$W/ecs-all.jar" "$HERE/lgstep.sh" "$HERE/hlog_reduce.py" "$HERE/netecho" root@$H:/root/ || exit 1
   [ "$(ssh $SSHO root@$H 'sync; md5sum /root/ecs-all.jar | cut -c1-32')" = "$(want stress)" ] || { echo "$lg stress jar md5 mismatch"; exit 1; }
   ssh $SSHO root@$H 'printf "#!/bin/sh\nexec java \$STRESS_JVM_OPTS -jar /root/ecs-all.jar \"\$@\"\n" > /usr/local/bin/cassandra-easy-stress && chmod +x /usr/local/bin/cassandra-easy-stress /root/lgstep.sh; echo '$lg' ready' || exit 1
 done

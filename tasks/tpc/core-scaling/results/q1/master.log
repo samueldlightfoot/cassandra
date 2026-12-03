@@ -1,0 +1,8 @@
+2026-12-02T13:41:51Z watchdog armed: teardown at +12600s
+2026-12-02T13:41:51Z provision
+2026-12-02T14:00:02Z deploy
+2026-12-02T14:00:19Z phase Q start
+2026-12-02T14:22:09Z phase Q rc=1
+2026-12-02T14:22:09Z teardown (phase Q failed)
+2026-12-02T14:24:15Z TEARDOWN VERIFIED 14:24:15: no rig servers, no rig network
+2026-12-02T14:24:15Z MASTER DONE: phase Q failed

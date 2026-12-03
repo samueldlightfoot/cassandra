@@ -32,5 +32,7 @@ int main(int c, char **v) {
   struct timespec w = {1, 0}; nanosleep(&w, 0); atomic_store(&go, 1);
   w.tv_sec = (time_t) secs; nanosleep(&w, 0); atomic_store(&stop, 1);
   uint64_t tot = 0; for (int i = 0; i < n; i++) { pthread_join(t[i], 0); tot += j[i].ops; }
-  printf("%s n=%d ops_per_s=%.0f per_cpu=%.0f\n", v[1], n, tot / secs, tot / secs / n);
+  printf("%s n=%d ops_per_s=%.0f per_cpu=%.0f cpus=", v[1], n, tot / secs, tot / secs / n);
+  for (int i = 0; i < n; i++) printf("%s%d:%.0f", i ? "," : "", j[i].cpu, j[i].ops / secs);
+  printf("\n");
 }

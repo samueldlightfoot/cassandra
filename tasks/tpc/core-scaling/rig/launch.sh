@@ -2,7 +2,8 @@
 # Run FROM THE MAC. Create the orchestrator (if absent), ship trees + rig + jars + token, start master.sh detached.
 # Usage: launch.sh <run name>   env as master.sh (CASS_TYPE, LG_TYPE, LG_START, PHASES, DRY, DRY_SETS, HEAP, WATCHDOG)
 #        TREES (default: head base branch), STRESS_REMOTE=1 (build the stress jar on the orchestrator),
-#        HOST_BOGOMIPS (re-create the node until its host matches, e.g. 4393)
+#        HOST_BOGOMIPS (re-create the node until its host matches, e.g. 4393), CPU_EVEN (e.g. 0.85: every CPU within
+#        that fraction of the median in an all-CPU calib run)
 set -euo pipefail
 RUN=$1; HERE=$(cd "$(dirname "$0")" && pwd)
 TREES=${TREES:-head base branch}   # only the trees the phases arm (phase L: head)
@@ -34,10 +35,10 @@ if ! hcloud server describe tpc-orch >/dev/null 2>&1; then
 fi
 OR=$(hcloud server ip tpc-orch)
 until ssh $O root@$OR 'test -f /root/READY && which hcloud' >/dev/null 2>&1; do sleep 5; done
-if ! hcloud ssh-key describe tpc-orch >/dev/null 2>&1; then
-  ssh $O root@$OR 'cat /root/.ssh/id_ed25519.pub' > /tmp/orch.pub.$$
-  hcloud ssh-key create --name tpc-orch --public-key-from-file /tmp/orch.pub.$$ >/dev/null
-fi
+# Always re-register: a key left from an earlier orchestrator locks this one out of every node it creates.
+ssh $O root@$OR 'cat /root/.ssh/id_ed25519.pub' > /tmp/orch.pub.$$
+hcloud ssh-key delete tpc-orch >/dev/null 2>&1 || true
+hcloud ssh-key create --name tpc-orch --public-key-from-file /tmp/orch.pub.$$ >/dev/null
 W=/root/work
 ssh $O root@$OR "mkdir -p $W/trees $W/rig /root/repos/agent-common/.secrets"
 retry(){ for i in 1 2 3 4 5 6; do "$@" && return 0; echo "retry $i" >&2; sleep 5; done; return 1; }
@@ -63,7 +64,7 @@ ssh $O root@$OR "cd $W && awk '{print \$2\"  trees/\"\$1\"/build/\"}' jars.md5 >
 # One run at a time: rig names are shared, so a second master or an orphaned watchdog would tear the run down.
 if ssh $O root@$OR "pgrep -f '[b]ash master.sh'" >/dev/null; then echo "a master.sh is already running on tpc-orch"; exit 1; fi
 ssh $O root@$OR "for p in \$(pgrep -f 'sleep [0-9]+; bash .*teardown.sh'); do kill -9 -- -\$p; done; true"
-ENV="RUN=$RUN CASS_TYPE=${CASS_TYPE:?} LG_TYPE=${LG_TYPE:?} LG_START=${LG_START:-2} PHASES='${PHASES:-0 A B C}' DRY=${DRY:-0} DRY_SETS='${DRY_SETS:-}' HEAP=${HEAP:-16G} WATCHDOG=${WATCHDOG:-28800} SEED=${SEED:-} TREES='$TREES' HOST_BOGOMIPS=${HOST_BOGOMIPS:-}"
+ENV="RUN=$RUN CASS_TYPE=${CASS_TYPE:?} LG_TYPE=${LG_TYPE:?} LG_START=${LG_START:-2} PHASES='${PHASES:-0 A B C}' DRY=${DRY:-0} DRY_SETS='${DRY_SETS:-}' HEAP=${HEAP:-16G} WATCHDOG=${WATCHDOG:-28800} SEED=${SEED:-} TREES='$TREES' HOST_BOGOMIPS=${HOST_BOGOMIPS:-} CPU_EVEN=${CPU_EVEN:-}"
 ssh -n -f $O root@$OR "cd $W/rig && $ENV setsid nohup bash master.sh > /root/master-$RUN.out 2>&1 < /dev/null &" > /dev/null 2>&1
 sleep 5; ssh $O root@$OR "pgrep -f 'bash master.sh' >/dev/null && echo launched || { echo NOT RUNNING; tail -5 /root/master-$RUN.out; }"
 echo "orchestrator $OR; results on it at $W/results/$RUN"

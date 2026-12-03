@@ -1,0 +1,5 @@
+2026-12-03T09:32:49Z watchdog armed: teardown at +12600s
+2026-12-03T09:32:49Z provision
+2026-12-03T09:36:19Z teardown (host type not matched)
+2026-12-03T09:36:33Z TEARDOWN VERIFIED 09:36:33: no rig servers, no rig network
+2026-12-03T09:36:33Z MASTER DONE: host type not matched

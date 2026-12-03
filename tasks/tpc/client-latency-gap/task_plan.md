@@ -121,6 +121,52 @@ max 4 nodes, before loadgens exist); `ss -ti` detail limited to the captured con
 `CASS_TYPE=ccx43 LG_TYPE=ccx43 LG_START=4 PHASES=N TREES="head branch" HOST_BOGOMIPS=4393 WATCHDOG=4200 rig/launch.sh cl3b`.
 Cost (billing rounds up to whole hours): 5 × ccx43 × 1 h ≈ €2.3, + €0.45 per rejected node (worst case ≈ €3.6).
 
+## Run net1 — platform or server, and which direction (pre-registered 2026-12-02, before any net1 data)
+> **PARKED 2026-12-02 (user decision), not run.** It answers a side question: whether the between-NIC time is
+> Hetzner's virtual network or Cassandra's send/receive pattern. TPC is already answered (inline reads don't remove
+> the connection cost), and the practical rule (hold connections fixed) holds either way. Tooling stays ready
+> (netecho, owd.py, phase E, proven offline); run it only batched into a later paid launch, not on its own.
+
+cl3b: at 220k reads/s, 256 vs 64 connections raise the median time between the server's and the client's NICs by
+0.7–1.4 ms, with packets per read up 50%. Is that the platform (virtual NIC, hypervisor, network) reacting to
+connection count or packet rate, or something Cassandra's send/receive pattern causes? And which direction?
+
+Same rig as cl3b (host guard 4393). Phase `E`, one launch:
+| Part | What | Steps |
+|---|---|---|
+| 1 | `netecho` (no Cassandra): server on Cassandra's 8 CPUs, answers each 105 B request with a 274 B response at once (cl3b's sizes at one message per segment); one open-loop client per loadgen, 4 threads, TCP_NODELAY | 145k / 220k msgs/s × 64 / 256 conns, × 2 repeats; 10 s warm + 30 s measured |
+| 2 | trunk, SEDA (as cl3b part 1, same instruments) | arm, fill, ramped warm; c64, c256, c64, c256 at 220k |
+
+New instrument, every step: a 2 s headers-only capture of every connection on all 5 hosts at once (`hcap`),
+reduced by `owd.py`: each TCP byte range is timed leaving its sender and reaching its receiver → one-way delay per
+direction, reported offset-free (delay above the direction's own 0.1th percentile; and both floors added, which
+shows a constant shift). Plus segments per message from `nstat` over the same 2 s.
+
+### Verdicts
+Let X = part 2's rise (c256 − c64) of the median time between NICs (wire p50 − server residence p50, pcap_report),
+mean of the two repeats. If X < 0.5 ms the cost did not show this run: E1/E2 "not testable".
+- **E1 platform:** echo Δboth = p50(c256, 220k) − p50(c64, 145k) (both connections and packet rate change, as in
+  Cassandra). Δboth ≥ 0.5 X in both repeats → **platform**, attributed to connection count if Δconn = p50(c256, 220k) −
+  p50(c64, 220k) ≥ 0.5 X, to packet rate if Δrate = p50(c256, 220k) − p50(c256, 145k) ≥ 0.5 X (both, or neither:
+  "combined"). Otherwise → **server-induced**: the platform alone does not add it at these rates and connection counts.
+- **E2 direction (part 2):** rise (c256 − c64) of excess one-way p50 per direction; a direction holding ≥ ⅔ of the
+  two rises' sum in both repeats → that direction, else "both". If the floors' sum rises ≥ 0.5 X → "constant shift"
+  (a direction cannot be named). A capture with > 1% kernel drops is excluded.
+
+### Stop rules (code)
+Echo step with lost replies, > 0.1% sends late by > 1 ms, or no result → stop (the instrument is wrong). Part 2: as
+cl3b (c64 p99 ≤ 2 ms; c256 − c64 ≥ 1 ms).
+
+**Offline proof:** netecho built static (amd64) and run in two containers: all replies received; overload flagged
+(late sends, rc 3). owd.py on synthetic captures with a 12.3 ms clock offset, TSO-vs-GRO segments, a retransmit and
+a sequence wrap: excess p50 70 / 209 µs (expected 69 / 208), floors' sum 0.110 ms (expected 0.110). The rig's own
+capture command run in both containers over 64 connections: 0 drops, 39k matched packets each way, nstat ≈ 1 segment
+per message. Phase E mocked end to end (8 echo steps, 4 trunk steps, capture on every step; stop rule on a lost reply).
+
+**Cost:** ≈ 25–35 min → 5 × ccx43 × 1 billed hour ≈ €2.3 (+ €0.45 per rejected node). Watchdog 3300 s.
+Launch: `CASS_TYPE=ccx43 LG_TYPE=ccx43 LG_START=4 PHASES=E TREES=head HOST_BOGOMIPS=4393 WATCHDOG=3300 rig/launch.sh net1`.
+Captures stay on the orchestrator; owd.py runs there after teardown and only JSON comes back.
+
 ## Out of scope (noted)
 Server CPU per read +46% at 32 vCPU when connections go 32 → 256 (event-loop CPU 2.9 → 5.8 cores): a real server
 cost of connections, relevant to TPC, but a separate question from where the latency goes.
