@@ -236,6 +236,10 @@ public enum CassandraRelevantProperties
      * instead of growing an unbounded queue into multi-second latency and dropped reads. 0 disables the check.
      * Read once at startup. */
     CQL_READ_ROUTING_MAX_QUEUE("cassandra.tpc.cql_read_routing_max_queue", "128"),
+    /** Deliver replica acknowledgements of a client write to the native-transport event loop that decoded the request,
+     * instead of the response stage, so the write completes and its response is flushed there. Counter writes, logged
+     * batches, hints and Paxos are unaffected. Read once at startup. */
+    CQL_WRITE_RESPONSES_ON_LOOP("cassandra.tpc.write_responses_on_loop", "false"),
     CRYPTO_PROVIDER_CLASS_NAME("cassandra.crypto_provider_class_name"),
     CURSOR_COMPACTION_ENABLED("cassandra.cursor_compaction_enabled", "true"),
     CUSTOM_DISK_ERROR_HANDLER("cassandra.custom_disk_error_handler"),

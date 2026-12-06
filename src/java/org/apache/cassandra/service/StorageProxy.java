@@ -151,6 +151,7 @@ import org.apache.cassandra.net.Message;
 import org.apache.cassandra.net.MessageFlag;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.RequestCallback;
+import org.apache.cassandra.net.ResponseLoopRouter;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.schema.PartitionDenylist;
 import org.apache.cassandra.schema.Schema;
@@ -1104,6 +1105,9 @@ public class StorageProxy implements StorageProxyMBean
 
     private static void recordWriteOutcome(Throwable failure, List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
+        if (ResponseLoopRouter.WRITE_RESPONSES_ON_LOOP && requestTime.timeoutScheduler() instanceof EventLoop
+            && ((EventLoop) requestTime.timeoutScheduler()).inEventLoop())
+            writesCompletedOnLoop.inc();
         if (failure instanceof WriteFailureException)
         {
             writeMetrics.failures.mark();
@@ -1132,6 +1136,9 @@ public class StorageProxy implements StorageProxyMBean
         WriteType plainWriteType = mutations.size() <= 1 ? WriteType.SIMPLE : WriteType.UNLOGGED_BATCH;
 
         AbstractWriteResponseHandler<IMutation>[] responseHandlers = new AbstractWriteResponseHandler[mutations.size()];
+        // Nothing waits on these handlers from the loop: the outcome is consumed as a future
+        EventLoop responseLoop = ResponseLoopRouter.WRITE_RESPONSES_ON_LOOP && requestTime.timeoutScheduler() instanceof EventLoop
+                                 ? (EventLoop) requestTime.timeoutScheduler() : null;
         try
         {
             int j = 0;
@@ -1140,7 +1147,7 @@ public class StorageProxy implements StorageProxyMBean
                 if (mutation instanceof CounterMutation)
                     responseHandlers[j++] = mutateCounter((CounterMutation) mutation, localDataCenter, requestTime);
                 else
-                    responseHandlers[j++] = performWrite(mutation, consistencyLevel, localDataCenter, standardWritePerformer, null, plainWriteType, requestTime);
+                    responseHandlers[j++] = performWrite(mutation, consistencyLevel, localDataCenter, standardWritePerformer, null, plainWriteType, requestTime, responseLoop);
             }
 
             // upgrade to full quorum any failed cheap quorums
@@ -2171,6 +2178,22 @@ public class StorageProxy implements StorageProxyMBean
                                                                        WriteType writeType,
                                                                        Dispatcher.RequestTime requestTime)
     {
+        return performWrite(mutation, consistencyLevel, localDataCenter, performer, callback, writeType, requestTime, null);
+    }
+
+    /**
+     * @param responseLoop where to deliver the replicas' acknowledgements (see
+     *                     {@link AbstractWriteResponseHandler#deliverResponsesOn}), or null for the response stage
+     */
+    private static AbstractWriteResponseHandler<IMutation> performWrite(IMutation mutation,
+                                                                        ConsistencyLevel consistencyLevel,
+                                                                        String localDataCenter,
+                                                                        WritePerformer performer,
+                                                                        Runnable callback,
+                                                                        WriteType writeType,
+                                                                        Dispatcher.RequestTime requestTime,
+                                                                        @Nullable EventLoop responseLoop)
+    {
         String keyspaceName = mutation.getKeyspaceName();
         Keyspace keyspace = Keyspace.open(keyspaceName);
         Token tk = mutation.key().getToken();
@@ -2184,6 +2207,8 @@ public class StorageProxy implements StorageProxyMBean
 
         AbstractReplicationStrategy rs = replicaPlan.replicationStrategy();
         AbstractWriteResponseHandler<IMutation> responseHandler = rs.getWriteResponseHandler(replicaPlan, callback, writeType, mutation.hintOnFailure(), requestTime);
+        if (responseLoop != null)
+            responseHandler.deliverResponsesOn(responseLoop);
 
         performer.apply(mutation, replicaPlan, responseHandler, localDataCenter, requestTime);
         return responseHandler;
@@ -2661,6 +2686,11 @@ public class StorageProxy implements StorageProxyMBean
     /** QUORUM inline reads whose event loop refused the resume, so they finished on the request pool. */
     private static final Counter quorumInlineLoopRejected = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsLoopRejected"));
 
+    /** Client writes whose outcome was decided on their request's event loop (see {@link ResponseLoopRouter}). */
+    private static final Counter writesCompletedOnLoop = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlWritesCompletedOnLoop"));
+
+    @VisibleForTesting
+    public static long writesCompletedOnLoopCount() { return writesCompletedOnLoop.getCount(); }
     @VisibleForTesting
     public static long quorumInlineFinishedOnLoopCount() { return quorumInlineFinishedOnLoop.getCount(); }
     @VisibleForTesting

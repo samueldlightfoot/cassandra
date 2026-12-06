@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -103,6 +104,7 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
     private final Dispatcher.RequestTime requestTime;
     private @Nullable final Supplier<Mutation> hintOnFailure;
     private volatile WriteWarningContext warningContext;
+    private volatile Executor responseExecutor;
     private static final AtomicReferenceFieldUpdater<AbstractWriteResponseHandler, WriteWarningContext> warningsUpdater =
         AtomicReferenceFieldUpdater.newUpdater(AbstractWriteResponseHandler.class, WriteWarningContext.class, "warningContext");
 
@@ -491,6 +493,22 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
     public boolean invokeOnFailure()
     {
         return true;
+    }
+
+    /**
+     * Run small successful responses on {@code executor} instead of the response stage. Set it before any request
+     * is sent, and only for a write that never waits on this handler from {@code executor}'s own thread: a waiter
+     * there would block the responses it waits for.
+     */
+    public void deliverResponsesOn(Executor executor)
+    {
+        responseExecutor = executor;
+    }
+
+    @Override
+    public Executor responseExecutor()
+    {
+        return responseExecutor;
     }
 
     /**

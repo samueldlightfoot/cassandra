@@ -19,9 +19,6 @@
 package org.apache.cassandra.distributed.test;
 
 import java.net.InetSocketAddress;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -35,11 +32,6 @@ import com.datastax.driver.core.exceptions.ReadTimeoutException;
 import com.datastax.driver.core.policies.RoundRobinPolicy;
 import com.datastax.driver.core.policies.WhiteListPolicy;
 
-import jdk.jfr.Recording;
-import jdk.jfr.consumer.RecordedEvent;
-import jdk.jfr.consumer.RecordedThread;
-import jdk.jfr.consumer.RecordingFile;
-
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -51,6 +43,8 @@ import org.apache.cassandra.net.ResponseLoopRouter;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.CqlShardRouter;
+
+import jdk.jfr.consumer.RecordedEvent;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -69,8 +63,6 @@ import static org.junit.Assert.fail;
 public class QuorumInlineReadTest extends TestBaseImpl
 {
     private static final int ROWS = 200;
-    /** Netty's default name for the native-transport worker loops; internode loops are named Messaging-EventLoop. */
-    private static final String CLIENT_LOOP_PREFIX = "nioEventLoopGroup-";
 
     private static Cluster cluster;
     private static com.datastax.driver.core.Cluster driver;
@@ -85,8 +77,11 @@ public class QuorumInlineReadTest extends TestBaseImpl
         CQL_QUORUM_INLINE_READS.setString("true");
 
         cluster = init(Cluster.build(3)
+                              // Fixed replica order: the dynamic snitch would learn to avoid a silent replica,
+                              // so the speculation test would stop exercising speculation
                               .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
-                                                .set("read_request_timeout", "1000ms"))
+                                                .set("read_request_timeout", "1000ms")
+                                                .set("dynamic_snitch", false))
                               .start());
         // Every request goes to node 1, the coordinator under test
         driver = com.datastax.driver.core.Cluster.builder()
@@ -132,12 +127,12 @@ public class QuorumInlineReadTest extends TestBaseImpl
     public void quorumReadsFinishOnTheirEventLoopWithoutBlocking() throws Throwable
     {
         PreparedStatement select = session.prepare("SELECT v FROM ks.tbl WHERE k = ?");
-        // Loads this path's classes, whose jar reads would otherwise show as file reads on the loop
+        // Keeps first-use work out of the recording
         for (int i = 0; i < 20; i++)
             session.execute(select.bind(i).setConsistencyLevel(i % 2 == 0 ? ConsistencyLevel.QUORUM : ConsistencyLevel.LOCAL_QUORUM));
 
         Counts before = Counts.read();
-        List<RecordedEvent> blocked = onClientLoops(() -> {
+        List<RecordedEvent> blocked = EventLoopBlockingDetector.onClientLoops(() -> {
             for (int i = 0; i < ROWS; i++)
             {
                 ConsistencyLevel cl = i % 2 == 0 ? ConsistencyLevel.QUORUM : ConsistencyLevel.LOCAL_QUORUM;
@@ -160,8 +155,8 @@ public class QuorumInlineReadTest extends TestBaseImpl
     @Test
     public void blockingDetectorSeesAParkOnAClientLoopThread() throws Throwable
     {
-        List<RecordedEvent> blocked = onClientLoops(() -> {
-            Thread parker = new Thread(() -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20)), CLIENT_LOOP_PREFIX + "detector-check");
+        List<RecordedEvent> blocked = EventLoopBlockingDetector.onClientLoops(() -> {
+            Thread parker = new Thread(() -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20)), EventLoopBlockingDetector.CLIENT_LOOP_PREFIX + "detector-check");
             parker.start();
             parker.join();
         });
@@ -243,52 +238,6 @@ public class QuorumInlineReadTest extends TestBaseImpl
         Counts after = Counts.read();
         assertEquals("aggregates and IN must not run inline at QUORUM", 0, after.quorumInline - before.quorumInline);
         assertEquals("CL ONE reads still run inline", 20, after.inline - before.inline);
-    }
-
-    private interface Body
-    {
-        void run() throws Throwable;
-    }
-
-    /**
-     * Runs {@code body} under JFR and returns blocking events on native-transport event loop threads, except the loop's
-     * own non-blocking reads of its client sockets.
-     */
-    private static List<RecordedEvent> onClientLoops(Body body) throws Throwable
-    {
-        Path file = Files.createTempFile("quorum-inline", ".jfr");
-        try (Recording recording = new Recording())
-        {
-            for (String event : new String[]{ "jdk.ThreadPark", "jdk.JavaMonitorEnter", "jdk.JavaMonitorWait", "jdk.ThreadSleep", "jdk.FileRead", "jdk.SocketRead" })
-                recording.enable(event).withThreshold(java.time.Duration.ZERO).withStackTrace();
-            recording.start();
-            body.run();
-            recording.stop();
-            recording.dump(file);
-
-            List<RecordedEvent> blocked = new ArrayList<>();
-            for (RecordedEvent event : RecordingFile.readAllEvents(file))
-            {
-                RecordedThread thread = event.getThread();
-                if (thread == null || thread.getJavaName() == null || !thread.getJavaName().startsWith(CLIENT_LOOP_PREFIX))
-                    continue;
-                if (event.getEventType().getName().equals("jdk.SocketRead") && isNettyNioRead(event))
-                    continue;
-                blocked.add(event);
-            }
-            return blocked;
-        }
-        finally
-        {
-            Files.deleteIfExists(file);
-        }
-    }
-
-    private static boolean isNettyNioRead(RecordedEvent event)
-    {
-        return event.getStackTrace() != null
-               && event.getStackTrace().getFrames().stream()
-                       .anyMatch(f -> f.getMethod().getType().getName().startsWith("io.netty.channel.nio.AbstractNioByteChannel"));
     }
 
     /** Node 1's per-request counters, read together. */

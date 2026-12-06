@@ -1,0 +1,95 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.cassandra.distributed.test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordedEvent;
+import jdk.jfr.consumer.RecordedThread;
+import jdk.jfr.consumer.RecordingFile;
+
+/**
+ * Finds blocking on native-transport event loop threads with JFR, which sees parks, monitor waits, sleeps and file or
+ * socket reads wherever they happen, not only in Cassandra's own waits. Every in-JVM instance shares the JVM, so the
+ * recording covers all nodes.
+ */
+final class EventLoopBlockingDetector
+{
+    /** Netty's default name for the native-transport worker loops; internode loops are named Messaging-EventLoop. */
+    static final String CLIENT_LOOP_PREFIX = "nioEventLoopGroup-";
+
+    private static final String[] EVENTS = { "jdk.ThreadPark", "jdk.JavaMonitorEnter", "jdk.JavaMonitorWait",
+                                             "jdk.ThreadSleep", "jdk.FileRead", "jdk.SocketRead" };
+
+    interface Body
+    {
+        void run() throws Throwable;
+    }
+
+    private EventLoopBlockingDetector() {}
+
+    /**
+     * Runs {@code body} under JFR and returns blocking events on client event loop threads, except the loop's own
+     * non-blocking reads of its sockets and class loading's jar reads. Warm the path up first, so other first-use
+     * work stays out of the recording.
+     */
+    static List<RecordedEvent> onClientLoops(Body body) throws Throwable
+    {
+        Path file = Files.createTempFile("event-loop-blocking", ".jfr");
+        try (Recording recording = new Recording())
+        {
+            for (String event : EVENTS)
+                recording.enable(event).withThreshold(Duration.ZERO).withStackTrace();
+            recording.start();
+            body.run();
+            recording.stop();
+            recording.dump(file);
+
+            List<RecordedEvent> blocked = new ArrayList<>();
+            for (RecordedEvent event : RecordingFile.readAllEvents(file))
+            {
+                RecordedThread thread = event.getThread();
+                if (thread == null || thread.getJavaName() == null || !thread.getJavaName().startsWith(CLIENT_LOOP_PREFIX))
+                    continue;
+                if (event.getEventType().getName().equals("jdk.SocketRead") && isNettyNioRead(event))
+                    continue;
+                if (event.getEventType().getName().equals("jdk.FileRead") && event.getString("path").endsWith(".jar"))
+                    continue;
+                blocked.add(event);
+            }
+            return blocked;
+        }
+        finally
+        {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    private static boolean isNettyNioRead(RecordedEvent event)
+    {
+        return event.getStackTrace() != null
+               && event.getStackTrace().getFrames().stream()
+                       .anyMatch(f -> f.getMethod().getType().getName().startsWith("io.netty.channel.nio.AbstractNioByteChannel"));
+    }
+}

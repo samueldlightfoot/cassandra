@@ -33,16 +33,17 @@ import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.utils.NoSpamLogger;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
- * Delivers a read response to the executor its callback names ({@link RequestCallback#responseExecutor}), normally
- * the native-transport event loop running the read, instead of {@code RequestResponseStage}. The read then finishes
- * on that loop without another hand-off.
+ * Delivers a read or write response to the executor its callback names ({@link RequestCallback#responseExecutor}),
+ * normally the native-transport event loop that decoded the client request, instead of {@code RequestResponseStage}.
+ * The request then completes on that loop without another hand-off.
  *
- * <p>Only successful {@link Verb#READ_RSP} whose epoch is not ahead of ours qualify: a failure or newer epoch can
- * make {@link ResponseVerbHandler} fetch cluster metadata synchronously. Anything else, and any error here, takes
- * the stage as before, which is always correct.
+ * <p>Only successful {@link Verb#READ_RSP} and {@link Verb#MUTATION_RSP} whose epoch is not ahead of ours qualify: a
+ * failure or newer epoch can make {@link ResponseVerbHandler} fetch cluster metadata synchronously. Anything else,
+ * and any error here, takes the stage as before, which is always correct.
  */
 public final class ResponseLoopRouter
 {
@@ -54,6 +55,11 @@ public final class ResponseLoopRouter
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("ResponsesRoutedToRequestLoop"));
     /** Responses whose callback named an executor but went to the stage: a guard tripped or the executor refused. */
     private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("ResponseLoopFallbacks"));
+
+    /** See {@code CQL_WRITE_RESPONSES_ON_LOOP}. Read once at startup. */
+    public static final boolean WRITE_RESPONSES_ON_LOOP = CQL_WRITE_RESPONSES_ON_LOOP.getBoolean();
+
+    private static final boolean ENABLED = CqlShardRouter.QUORUM_INLINE_READS || WRITE_RESPONSES_ON_LOOP;
 
     private ResponseLoopRouter() {}
 
@@ -67,7 +73,7 @@ public final class ResponseLoopRouter
      */
     public static boolean tryRoute(Message<?> message, ExecutorLocals locals, Runnable deliveryTask)
     {
-        if (!CqlShardRouter.QUORUM_INLINE_READS || message.verb() != Verb.READ_RSP)
+        if (!ENABLED || (message.verb() != Verb.READ_RSP && message.verb() != Verb.MUTATION_RSP))
             return false;
 
         // Runs on an internode event loop, where a throw would close the connection
@@ -99,7 +105,7 @@ public final class ResponseLoopRouter
         catch (Throwable t)
         {
             // Includes a refusal by a loop that is shutting down
-            noSpamLogger.warn("Routing a read response to its request loop failed; using the stage", t);
+            noSpamLogger.warn("Routing a response to its request loop failed; using the stage", t);
             return fallback();
         }
     }
