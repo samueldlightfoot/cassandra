@@ -18,9 +18,9 @@
 
 package org.apache.cassandra.distributed.test;
 
+import com.codahale.metrics.Counter;
 import com.google.common.collect.ImmutableMap;
 
-import com.codahale.metrics.Counter;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;

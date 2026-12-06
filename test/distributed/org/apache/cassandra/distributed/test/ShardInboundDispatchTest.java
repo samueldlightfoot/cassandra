@@ -18,15 +18,14 @@
 
 package org.apache.cassandra.distributed.test;
 
+import com.codahale.metrics.Counter;
 import com.google.common.collect.ImmutableMap;
 
-import com.codahale.metrics.Counter;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import org.apache.cassandra.concurrent.ShardExecutors;
-import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.metrics.CassandraMetricsRegistry;
 import org.apache.cassandra.net.ShardInboundRouter;

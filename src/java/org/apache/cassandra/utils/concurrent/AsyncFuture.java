@@ -34,11 +34,10 @@ import accord.utils.async.AsyncResult;
 import org.apache.cassandra.concurrent.ExecutionFailure;
 import org.apache.cassandra.utils.concurrent.ListenerList.Waiting;
 
-import static org.apache.cassandra.utils.concurrent.ListenerList.Notifying.NOTIFYING;
-
 import io.netty.util.concurrent.GenericFutureListener;
 
 import static org.apache.cassandra.utils.Clock.Global.nanoTime;
+import static org.apache.cassandra.utils.concurrent.ListenerList.Notifying.NOTIFYING;
 
 /**
  * Our default {@link Future} implementation, with all state being managed without locks (except those used by the JVM).
