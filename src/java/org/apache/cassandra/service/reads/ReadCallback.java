@@ -20,6 +20,7 @@ package org.apache.cassandra.service.reads;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -83,6 +84,7 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
     private volatile WarningContext warningContext;
     private static final AtomicReferenceFieldUpdater<ReadCallback, WarningContext> warningsUpdater
         = AtomicReferenceFieldUpdater.newUpdater(ReadCallback.class, WarningContext.class, "warningContext");
+    private volatile Executor responseExecutor;
     /** Created only for async waiters; the blocking path never allocates it. */
     private volatile AsyncPromise<Void> signalled;
     private static final AtomicReferenceFieldUpdater<ReadCallback, AsyncPromise> signalledUpdater
@@ -314,6 +316,22 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
     public boolean trackLatencyForSnitch()
     {
         return true;
+    }
+
+    /**
+     * Run small successful responses on {@code executor} instead of the response stage. Set it before any request
+     * is sent, and only for a read that never waits on this callback from {@code executor}'s own thread: a waiter
+     * there would block the responses it waits for.
+     */
+    public void deliverResponsesOn(Executor executor)
+    {
+        responseExecutor = executor;
+    }
+
+    @Override
+    public Executor responseExecutor()
+    {
+        return responseExecutor;
     }
 
     @Override

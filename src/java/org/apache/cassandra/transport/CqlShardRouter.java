@@ -34,6 +34,7 @@ import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.QueryHandler;
 import org.apache.cassandra.cql3.QueryProcessor;
+import org.apache.cassandra.cql3.functions.Function;
 import org.apache.cassandra.cql3.restrictions.StatementRestrictions;
 import org.apache.cassandra.cql3.statements.ModificationStatement;
 import org.apache.cassandra.cql3.statements.SelectStatement;
@@ -53,9 +54,11 @@ import org.apache.cassandra.transport.messages.ExecuteMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_READ_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_QUORUM_INLINE_READS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
@@ -89,6 +92,9 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * replica of the key, at any RF: the read executor then contacts only the local replica, so the event loop
  * running it never waits on another node.
  *
+ * <p>With {@link #QUORUM_INLINE_READS}, QUORUM and LOCAL_QUORUM reads of those shapes run inline too. The event loop
+ * does not wait for replicas: the read sends its requests and returns, and the replies resume it on the same loop.
+ *
  * <p>Skeleton scope: single-column partition keys only. A composite key needs {@code CompositeType}
  * assembly from the bound components; until that is built such writes fall back (correct, unoptimized).
  */
@@ -116,12 +122,19 @@ public final class CqlShardRouter
      *  shard routing. Read once at startup. */
     public static final boolean INLINE_READS = CQL_INLINE_READS.getBoolean();
 
+    /** {@link #INLINE_READS} at QUORUM and LOCAL_QUORUM, which needs the coordinator to wait without blocking. Read
+     *  once at startup. */
+    public static final boolean QUORUM_INLINE_READS =
+        INLINE_READS && CQL_QUORUM_INLINE_READS.getBoolean() && ASYNC_COORDINATOR_READS.getBoolean();
+
     /** Requests whose coordinate was routed to a shard executor at native ingress. */
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("CqlIngressRouted"));
     /** Requests left on the NTR pool: not an allowlisted single-partition write, unprepared, or an error. */
     private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("CqlIngressFallbacks"));
     /** Reads run inline on the event loop that decoded them. */
     private static final Counter inlineReads = Metrics.counter(FACTORY.createMetricName("CqlInlineReads"));
+    /** The subset of {@link #inlineReads} at QUORUM or LOCAL_QUORUM. */
+    private static final Counter quorumInlineReads = Metrics.counter(FACTORY.createMetricName("CqlQuorumInlineReads"));
     /** The subset of {@link #routed} that were reads. */
     private static final Counter readsRouted = Metrics.counter(FACTORY.createMetricName("CqlIngressReadRouted"));
 
@@ -138,6 +151,7 @@ public final class CqlShardRouter
     public static long fallbackCount() { return fallbacks.getCount(); }
     public static long readRoutedCount() { return readsRouted.getCount(); }
     public static long inlineReadCount() { return inlineReads.getCount(); }
+    public static long quorumInlineReadCount() { return quorumInlineReads.getCount(); }
 
     /**
      * @return the shard to run {@code request}'s coordinate on (its coordinator-local apply then runs
@@ -183,9 +197,12 @@ public final class CqlShardRouter
 
         try
         {
-            if (resolve(request, false, true, true) == null)
+            Target target = resolve(request, false, true, true);
+            if (target == null)
                 return false;
             inlineReads.inc();
+            if (target.quorum)
+                quorumInlineReads.inc();
             return true;
         }
         catch (Throwable t)
@@ -222,6 +239,7 @@ public final class CqlShardRouter
         boolean isRead = reads && stmt instanceof SelectStatement;
         if (!isWrite && !isRead)
             return null;
+        boolean quorum = false;
 
         // The metadata-snapshot-invariant part of the predicate is memoized per statement; only the
         // runtime-mutable gates and the per-key work below are re-evaluated each request.
@@ -248,12 +266,22 @@ public final class CqlShardRouter
             // The read path is synchronous: the executing thread blocks until every contacted replica answers.
             // Allow only reads this node can serve alone.
             ConsistencyLevel cl = exec.options.getConsistency();
-            if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
-                return null;
-            // Ingress routing runs the whole read on a shard thread, which the snitch could send to another node.
-            // Inline reads are pinned to the local replica instead (AbstractReadExecutor.getReadExecutor).
-            if (!inline && plan.keyspace.getReplicationStrategy().getReplicationFactor().allReplicas != 1)
-                return null;
+            quorum = inline && QUORUM_INLINE_READS && (cl == ConsistencyLevel.QUORUM || cl == ConsistencyLevel.LOCAL_QUORUM);
+            if (quorum)
+            {
+                // Transient replicas can make the read wait for more replicas synchronously
+                if (!plan.quorumInline || plan.keyspace.getReplicationStrategy().hasTransientReplicas())
+                    return null;
+            }
+            else
+            {
+                if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
+                    return null;
+                // Ingress routing runs the whole read on a shard thread, which the snitch could send to another node.
+                // Inline reads are pinned to the local replica instead (AbstractReadExecutor.getReadExecutor).
+                if (!inline && plan.keyspace.getReplicationStrategy().getReplicationFactor().allReplicas != 1)
+                    return null;
+            }
         }
 
         List<ByteBuffer> values = exec.options.getValues();
@@ -265,9 +293,9 @@ public final class CqlShardRouter
             return null;
 
         DecoratedKey key = plan.metadata.partitioner.decorateKey(keyBytes);
-        if (isRead && inline && !isLocalFullReplica(plan.keyspace, key))
+        if (isRead && inline && !quorum && !isLocalFullReplica(plan.keyspace, key))
             return null;
-        return new Target(plan, key, isRead);
+        return new Target(plan, key, isRead, quorum);
     }
 
     private static boolean isLocalFullReplica(Keyspace keyspace, DecoratedKey key)
@@ -315,7 +343,7 @@ public final class CqlShardRouter
         if (keyspace == null)
             return Plan.NOT_ROUTABLE;
 
-        return new Plan(pkIndexes[0], metadata, keyspace);
+        return new Plan(pkIndexes[0], metadata, keyspace, false);
     }
 
     /**
@@ -341,7 +369,23 @@ public final class CqlShardRouter
         if (keyspace == null)
             return Plan.NOT_ROUTABLE;
 
-        return new Plan(pkIndexes[0], metadata, keyspace);
+        return new Plan(pkIndexes[0], metadata, keyspace, isQuorumInline(stmt));
+    }
+
+    /**
+     * Whether a QUORUM read of {@code stmt} can wait without blocking. A paged aggregate reads every page
+     * synchronously, and a non-native function can wait on its own executor; either would park the event loop.
+     */
+    private static boolean isQuorumInline(SelectStatement stmt)
+    {
+        if (stmt.hasAggregation())
+            return false;
+        for (Function function : stmt.getFunctions())
+        {
+            if (!function.isNative())
+                return false;
+        }
+        return true;
     }
 
     private static OptionalInt fallback()
@@ -355,12 +399,14 @@ public final class CqlShardRouter
         final Plan plan;
         final DecoratedKey key;
         final boolean isRead;
+        final boolean quorum;
 
-        Target(Plan plan, DecoratedKey key, boolean isRead)
+        Target(Plan plan, DecoratedKey key, boolean isRead, boolean quorum)
         {
             this.plan = plan;
             this.key = key;
             this.isRead = isRead;
+            this.quorum = quorum;
         }
     }
 
@@ -378,6 +424,7 @@ public final class CqlShardRouter
         final int pkIndex;                // bind index of the single-column partition key (valid iff routable)
         final TableMetadata metadata;     // the statement's frozen snapshot
         final Keyspace keyspace;          // resolved once; its live strategy is re-read per request
+        final boolean quorumInline;       // reads only: may run inline at QUORUM (see isQuorumInline)
 
         private Plan()
         {
@@ -385,14 +432,16 @@ public final class CqlShardRouter
             this.pkIndex = -1;
             this.metadata = null;
             this.keyspace = null;
+            this.quorumInline = false;
         }
 
-        Plan(int pkIndex, TableMetadata metadata, Keyspace keyspace)
+        Plan(int pkIndex, TableMetadata metadata, Keyspace keyspace, boolean quorumInline)
         {
             this.routable = true;
             this.pkIndex = pkIndex;
             this.metadata = metadata;
             this.keyspace = keyspace;
+            this.quorumInline = quorumInline;
         }
     }
 }

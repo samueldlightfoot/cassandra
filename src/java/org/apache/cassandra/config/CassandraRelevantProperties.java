@@ -221,6 +221,11 @@ public enum CassandraRelevantProperties
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
      * Independent of shard routing. Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
+    /** Extend {@link #CQL_INLINE_READS} to single-partition QUORUM and LOCAL_QUORUM reads: replica replies are
+     * delivered to the event loop that decoded the request, and the read finishes there. A digest mismatch moves the
+     * read repair to the request pool. Needs {@link #CQL_INLINE_READS} and {@link #ASYNC_COORDINATOR_READS}. Read
+     * once at startup. */
+    CQL_QUORUM_INLINE_READS("cassandra.tpc.quorum_inline_reads", "false"),
     /** Run a routable single-partition read's local portion on the executor owning its shard instead of the
      * shared {@code Stage.READ} pool, so the read's CPU work stays on the core that owns that partition's
      * data. Only the local read moves; the coordinator still contacts every replica, so this is correct at

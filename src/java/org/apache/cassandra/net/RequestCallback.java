@@ -18,6 +18,7 @@
 package org.apache.cassandra.net;
 
 import java.util.Map;
+import java.util.concurrent.Executor;
 
 import org.apache.cassandra.exceptions.RequestFailure;
 import org.apache.cassandra.exceptions.RequestFailureReason;
@@ -64,6 +65,15 @@ public interface RequestCallback<T>
     default boolean trackLatencyForSnitch()
     {
         return false;
+    }
+
+    /**
+     * @return where small successful responses should run {@link #onResponse}, instead of the verb's stage; null
+     *         for the stage. See {@link ResponseLoopRouter}.
+     */
+    default Executor responseExecutor()
+    {
+        return null;
     }
 
     static boolean isTimeout(Map<InetAddressAndPort, RequestFailureReason> failureReasonByEndpoint)

@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
-import java.util.function.LongFunction;
+import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -197,6 +197,7 @@ import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tcm.membership.NodeState;
 import org.apache.cassandra.tcm.ownership.VersionedEndpoints;
 import org.apache.cassandra.tracing.Tracing;
+import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.triggers.TriggerExecutor;
 import org.apache.cassandra.utils.Clock;
@@ -212,6 +213,8 @@ import org.apache.cassandra.utils.concurrent.CountDownLatch;
 import org.apache.cassandra.utils.concurrent.Future;
 import org.apache.cassandra.utils.concurrent.ImmediateFuture;
 import org.apache.cassandra.utils.concurrent.UncheckedInterruptedException;
+
+import io.netty.channel.EventLoop;
 
 import static accord.primitives.Txn.Kind.Read;
 import static com.google.common.base.Preconditions.checkNotNull;
@@ -2651,6 +2654,19 @@ public class StorageProxy implements StorageProxyMBean
      *  {@link Stage#READ}. Chunk-cache misses and table read latencies include these aborted attempts. */
     private static final Counter inlineReadsWouldBlock = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsWouldBlock"));
 
+    /** QUORUM inline reads (see {@link CqlShardRouter#QUORUM_INLINE_READS}) finished on their event loop. */
+    private static final Counter quorumInlineFinishedOnLoop = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsFinishedOnLoop"));
+    /** QUORUM inline reads whose replicas disagreed: the read repair and the rest of the read ran on the request pool. */
+    private static final Counter quorumInlineRepaired = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsRepaired"));
+    /** QUORUM inline reads whose event loop refused the resume, so they finished on the request pool. */
+    private static final Counter quorumInlineLoopRejected = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsLoopRejected"));
+
+    @VisibleForTesting
+    public static long quorumInlineFinishedOnLoopCount() { return quorumInlineFinishedOnLoop.getCount(); }
+    @VisibleForTesting
+    public static long quorumInlineRepairedCount() { return quorumInlineRepaired.getCount(); }
+    @VisibleForTesting
+    public static long quorumInlineLoopRejectedCount() { return quorumInlineLoopRejected.getCount(); }
     @VisibleForTesting
     public static long asyncReadsImmediateCount() { return asyncReadsImmediate.getCount(); }
     @VisibleForTesting
@@ -2664,16 +2680,28 @@ public class StorageProxy implements StorageProxyMBean
      * {@link #read}, without parking the calling thread on replica responses when the read allows it: once
      * enough replicas answer or the deadline passes, the rest of the read and the future's listeners run on
      * {@link Dispatcher#requestExecutor()} with the caller's thread-local context, or on the calling thread if
-     * every response is already in. Other reads (serial, Accord) run {@link #read} now.
+     * every response is already in. A QUORUM inline read finishes on its event loop instead (see
+     * {@link CqlShardRouter#QUORUM_INLINE_READS}). Other reads (serial, Accord) run {@link #read} now, or on the
+     * request pool if called inline.
      */
     public static Future<PartitionIterator> readAsync(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
+        // Captured here: the read may finish on a task where the inline marker is no longer set
+        boolean inline = ShardReads.isInline();
         try
         {
-            if (!ASYNC_COORDINATOR_READS
-                || consistencyLevel.isSerialConsistency()
-                || ConsensusRequestRouter.mayReadNonSeriallyThroughAccord(ClusterMetadata.current(), group.queries.get(0).metadata().id))
+            if (!ASYNC_COORDINATOR_READS || consistencyLevel.isSerialConsistency())
                 return ImmediateFuture.success(read(group, consistencyLevel, requestTime));
+            if (ConsensusRequestRouter.mayReadNonSeriallyThroughAccord(ClusterMetadata.current(), group.queries.get(0).metadata().id))
+            {
+                if (!inline)
+                    return ImmediateFuture.success(read(group, consistencyLevel, requestTime));
+                // An Accord read waits on other nodes, which the event loop must not do. The inline gate cannot
+                // exclude it: a table can move to Accord after the gate passed.
+                AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
+                new RequestContext().resume(result, () -> read(group, consistencyLevel, requestTime));
+                return result;
+            }
 
             checkDenylist(group);
             Tracing.trace("Split reads into Accord {} and normal {}", null, group);
@@ -2685,11 +2713,11 @@ public class StorageProxy implements StorageProxyMBean
 
         Future<PartitionIterator> regular = readRegularAsync(group, consistencyLevel, requestTime);
         if (regular.isDone())
-            return completeReadAsync(regular.getNow(), regular.cause(), group, consistencyLevel, requestTime);
+            return completeReadAsync(regular.getNow(), regular.cause(), group, consistencyLevel, requestTime, inline);
 
         AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
         regular.addCallback((partitions, failure) -> {
-            completeReadAsync(partitions, failure, group, consistencyLevel, requestTime).addCallback((completed, error) -> {
+            completeReadAsync(partitions, failure, group, consistencyLevel, requestTime, inline).addCallback((completed, error) -> {
                 if (error == null)
                     result.trySuccess(completed);
                 else
@@ -2701,16 +2729,16 @@ public class StorageProxy implements StorageProxyMBean
 
     /**
      * What {@link #dispatchReadWithRetryOnDifferentSystem} does with the outcome of a regular read. A retry reads
-     * synchronously, so on an event loop it moves to the request pool.
+     * synchronously, so for an inline read it moves to the request pool.
      */
     private static Future<PartitionIterator> completeReadAsync(PartitionIterator partitions, Throwable failure, SinglePartitionReadCommand.Group group,
-                                                               ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+                                                               ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime, boolean inline)
     {
         try
         {
             if (failure == null || !isRetriable(failure, consistencyLevel))
                 return ImmediateFuture.success(completeReadOrThrow(partitions, failure, group));
-            if (!ShardReads.isInline())
+            if (!inline)
                 return ImmediateFuture.success(dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime));
 
             AsyncPromise<PartitionIterator> retried = new AsyncPromise<>();
@@ -2762,10 +2790,11 @@ public class StorageProxy implements StorageProxyMBean
     private static Future<PartitionIterator> readRegularAsync(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
         long start = nanoTime();
+        EventLoop loop = finishingLoop(group, consistencyLevel, requestTime);
         AbstractReadExecutor[] reads;
         try
         {
-            reads = startReads(group.queries, consistencyLevel, ReadCoordinator.DEFAULT, requestTime);
+            reads = startReads(group.queries, consistencyLevel, ReadCoordinator.DEFAULT, requestTime, loop);
         }
         catch (Throwable t)
         {
@@ -2778,9 +2807,15 @@ public class StorageProxy implements StorageProxyMBean
         if (allSignalled)
         {
             asyncReadsImmediate.inc();
+            if (loop != null)
+            {
+                AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
+                finishOnLoop(reads, start, consistencyLevel, group, new RequestContext(), result);
+                return result;
+            }
             try
             {
-                return ImmediateFuture.success(finishReadRegular(reads, start, consistencyLevel, group));
+                return ImmediateFuture.success(finishReadRegular(start, consistencyLevel, group, () -> finishReads(reads, false)));
             }
             catch (Throwable t)
             {
@@ -2789,11 +2824,14 @@ public class StorageProxy implements StorageProxyMBean
         }
 
         asyncReadsResumed.inc();
-        if (ShardReads.isInline())
+        if (loop == null && ShardReads.isInline())
             inlineReadsResumed.inc();
         AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
-        // The latency metrics time the read, as the blocking path does, not its wait for a request-pool thread
-        LongFunction<PartitionIterator> finish = queuedNanos -> finishReadRegular(reads, start + queuedNanos, consistencyLevel, group);
+        RequestContext context = new RequestContext();
+        // The latency metrics time the read, as the blocking path does, not its wait for a thread to resume it
+        LongConsumer finish = loop == null
+                              ? handedOff -> context.resume(result, () -> finishReadRegular(start + nanoTime() - handedOff, consistencyLevel, group, () -> finishReads(reads, false)))
+                              : handedOff -> context.resumeOn(loop, result, () -> finishOnLoop(reads, start + nanoTime() - handedOff, consistencyLevel, group, context, result));
 
         ScheduledExecutorService scheduler = requestTime.timeoutScheduler() != null
                                              ? requestTime.timeoutScheduler()
@@ -2804,7 +2842,7 @@ public class StorageProxy implements StorageProxyMBean
         long deadline = Long.MIN_VALUE;
         for (SinglePartitionReadCommand command : group.queries)
             deadline = Math.max(deadline, requestTime.computeDeadline(command.getTimeout(NANOSECONDS)));
-        ResumeOnce resume = new ResumeOnce(new RequestContext(), finish, result);
+        ResumeOnce resume = new ResumeOnce(finish);
         resume.deadline = scheduler.schedule(resume, Math.max(0, deadline - nanoTime()), NANOSECONDS);
 
         AtomicInteger unsignalled = new AtomicInteger(reads.length);
@@ -2828,20 +2866,67 @@ public class StorageProxy implements StorageProxyMBean
         return result;
     }
 
-    /** Hands the rest of an async read to the request pool once: on the last response or at the deadline. */
+    /**
+     * The event loop to finish {@code group}'s read on, or null to finish it on the request pool. Only a QUORUM inline
+     * read of one partition gets one: its caller returns at once rather than wait, so no thread on the loop can be
+     * waiting for the replies the loop must run. Nested reads, and read repair's own callback, never get one.
+     */
+    private static EventLoop finishingLoop(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    {
+        if (!CqlShardRouter.QUORUM_INLINE_READS || !ShardReads.isInline() || group.queries.size() != 1
+            || (consistencyLevel != ConsistencyLevel.QUORUM && consistencyLevel != ConsistencyLevel.LOCAL_QUORUM))
+            return null;
+        ScheduledExecutorService scheduler = requestTime.timeoutScheduler();
+        return scheduler instanceof EventLoop && ((EventLoop) scheduler).inEventLoop() ? (EventLoop) scheduler : null;
+    }
+
+    /**
+     * Finishes a read on its event loop when the replicas agree. A mismatch's read repair waits for replicas, so it
+     * and the rest of the read move to the request pool.
+     */
+    private static void finishOnLoop(AbstractReadExecutor[] reads, long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group,
+                                     RequestContext context, AsyncPromise<PartitionIterator> result)
+    {
+        try
+        {
+            collectReads(reads, false);
+        }
+        catch (Throwable t)
+        {
+            result.tryFailure(failReadRegular(t, start, consistencyLevel, group));
+            return;
+        }
+
+        Supplier<PartitionIterator> complete = () -> finishReadRegular(start, consistencyLevel, group, () -> completeReads(reads));
+        // Collecting sets the result only when the replicas agree; a mismatch sets it once its repair resolves
+        if (!reads[0].isDone())
+        {
+            quorumInlineRepaired.inc();
+            context.resume(result, complete);
+            return;
+        }
+
+        quorumInlineFinishedOnLoop.inc();
+        try
+        {
+            result.trySuccess(complete.get());
+        }
+        catch (Throwable t)
+        {
+            result.tryFailure(t);
+        }
+    }
+
+    /** Resumes an async read once: on the last response or at the deadline. */
     private static final class ResumeOnce extends AtomicBoolean implements Runnable
     {
-        private final RequestContext context;
-        /** Takes the time spent waiting for a request-pool thread. */
-        private final LongFunction<PartitionIterator> finish;
-        private final AsyncPromise<PartitionIterator> result;
+        /** Takes the time of the hand-off, to exclude the wait for a thread from the read's latency. */
+        private final LongConsumer finish;
         volatile ScheduledFuture<?> deadline;
 
-        ResumeOnce(RequestContext context, LongFunction<PartitionIterator> finish, AsyncPromise<PartitionIterator> result)
+        ResumeOnce(LongConsumer finish)
         {
-            this.context = context;
             this.finish = finish;
-            this.result = result;
         }
 
         @Override
@@ -2852,8 +2937,7 @@ public class StorageProxy implements StorageProxyMBean
             ScheduledFuture<?> timer = deadline;
             if (timer != null)
                 timer.cancel(false);
-            long handedOff = nanoTime();
-            context.resume(result, () -> finish.apply(nanoTime() - handedOff));
+            finish.accept(nanoTime());
         }
     }
 
@@ -2887,6 +2971,48 @@ public class StorageProxy implements StorageProxyMBean
             catch (Throwable t)
             {
                 result.tryFailure(t);
+            }
+        }
+
+        /**
+         * Runs {@code task}, which completes {@code result}, on {@code loop} under this context. Always queued, never
+         * run here: a caller still inside the request's first frame owns its warnings until that frame returns.
+         */
+        void resumeOn(EventLoop loop, AsyncPromise<PartitionIterator> result, Runnable task)
+        {
+            Runnable inContext = () -> {
+                ExecutorLocals previous = locals.get();
+                CoordinatorWarnings.restore(warnings);
+                try
+                {
+                    task.run();
+                }
+                catch (Throwable t)
+                {
+                    result.tryFailure(t);
+                }
+                finally
+                {
+                    CoordinatorWarnings.captureAndClear();
+                    previous.close();
+                }
+            };
+            try
+            {
+                loop.execute(inContext);
+            }
+            catch (Throwable t)
+            {
+                // A loop shutting down refuses tasks; the request pool can still finish the read
+                quorumInlineLoopRejected.inc();
+                try
+                {
+                    Dispatcher.requestExecutor().execute(inContext);
+                }
+                catch (Throwable t2)
+                {
+                    result.tryFailure(t2);
+                }
             }
         }
     }
@@ -3285,12 +3411,12 @@ public class StorageProxy implements StorageProxyMBean
         }
     }
 
-    private static PartitionIterator finishReadRegular(AbstractReadExecutor[] reads, long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group)
+    private static PartitionIterator finishReadRegular(long start, ConsistencyLevel consistencyLevel, SinglePartitionReadCommand.Group group, Supplier<PartitionIterator> finish)
     {
         PartitionIterator partitions;
         try
         {
-            partitions = finishReads(reads, false);
+            partitions = finish.get();
         }
         catch (Throwable t)
         {
@@ -3401,7 +3527,7 @@ public class StorageProxy implements StorageProxyMBean
                                                Dispatcher.RequestTime requestTime)
     throws UnavailableException, ReadFailureException, ReadTimeoutException
     {
-        AbstractReadExecutor[] reads = startReads(commands, consistencyLevel, coordinator, requestTime);
+        AbstractReadExecutor[] reads = startReads(commands, consistencyLevel, coordinator, requestTime, null);
 
         // if we have a speculating read executor and it looks like we may not receive a response from the initial
         // set of replicas we sent messages to, speculatively send an additional messages to an un-contacted replica
@@ -3413,10 +3539,15 @@ public class StorageProxy implements StorageProxyMBean
         return finishReads(reads, true);
     }
 
+    /**
+     * @param responseLoop where to deliver the reads' responses (see {@link #finishingLoop}), or null for the response
+     *                     stage
+     */
     private static AbstractReadExecutor[] startReads(List<SinglePartitionReadCommand> commands,
                                                      ConsistencyLevel consistencyLevel,
                                                      ReadCoordinator coordinator,
-                                                     Dispatcher.RequestTime requestTime)
+                                                     Dispatcher.RequestTime requestTime,
+                                                     @Nullable EventLoop responseLoop)
     {
         int cmdCount = commands.size();
 
@@ -3428,6 +3559,8 @@ public class StorageProxy implements StorageProxyMBean
         for (int i=0; i<cmdCount; i++)
         {
             reads[i] = AbstractReadExecutor.getReadExecutor(metadata, commands.get(i), consistencyLevel, coordinator, requestTime);
+            if (responseLoop != null)
+                reads[i].handler().deliverResponsesOn(responseLoop);
 
             if (reads[i].hasLocalRead())
                 readMetrics.localRequests.mark();
@@ -3450,8 +3583,13 @@ public class StorageProxy implements StorageProxyMBean
      */
     private static PartitionIterator finishReads(AbstractReadExecutor[] reads, boolean await)
     {
-        int cmdCount = reads.length;
+        collectReads(reads, await);
+        return completeReads(reads);
+    }
 
+    /** The part of {@link #finishReads} that never blocks when {@code await} is false. */
+    private static void collectReads(AbstractReadExecutor[] reads, boolean await)
+    {
         if (!await)
         {
             for (AbstractReadExecutor read : reads)
@@ -3461,13 +3599,19 @@ public class StorageProxy implements StorageProxyMBean
         // wait for enough responses to meet the consistency level. If there's a digest mismatch, begin the read
         // repair process by sending full data reads to all replicas we received responses from.
         boolean logBlockingRepairAttempts = instance.isLoggingReadRepairs();
-        for (int i=0; i<cmdCount; i++)
+        for (AbstractReadExecutor read : reads)
         {
             if (await)
-                reads[i].awaitResponses(logBlockingRepairAttempts);
+                read.awaitResponses(logBlockingRepairAttempts);
             else
-                reads[i].collectResponses(logBlockingRepairAttempts);
+                read.collectResponses(logBlockingRepairAttempts);
         }
+    }
+
+    /** The rest of {@link #finishReads}; it blocks only to repair a digest mismatch. */
+    private static PartitionIterator completeReads(AbstractReadExecutor[] reads)
+    {
+        int cmdCount = reads.length;
 
         // read repair - if it looks like we may not receive enough full data responses to meet CL, send
         // an additional request to any remaining replicas we haven't contacted (if there are any)

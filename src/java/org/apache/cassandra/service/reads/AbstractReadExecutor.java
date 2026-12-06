@@ -628,7 +628,8 @@ public abstract class AbstractReadExecutor
         }
     }
 
-    boolean isDone()
+    /** After {@link #collectResponses}, true iff the replicas agreed; a mismatch sets the result when its repair resolves. */
+    public boolean isDone()
     {
         return result != null;
     }
