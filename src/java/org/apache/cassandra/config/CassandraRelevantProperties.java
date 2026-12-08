@@ -243,6 +243,11 @@ public enum CassandraRelevantProperties
      * instead of growing an unbounded queue into multi-second latency and dropped reads. 0 disables the check.
      * Read once at startup. */
     CQL_READ_ROUTING_MAX_QUEUE("cassandra.tpc.cql_read_routing_max_queue", "128"),
+    /** Run a peer's single-partition read (READ_REQ) on a native-transport event loop chosen by its partition key,
+     * instead of {@code Stage.READ}, so replica reads share the loops' threads instead of waking a pool. A read that
+     * would block on storage gives up and is redone on {@code Stage.READ}, so this needs
+     * {@code cassandra.tpc.suspendable_reads}. Read once at startup. */
+    CQL_REPLICA_READS_ON_LOOP("cassandra.tpc.replica_reads_on_loop", "false"),
     /** Deliver replica acknowledgements of a client write to the native-transport event loop that decoded the request,
      * instead of the response stage, so the write completes and its response is flushed there. Counter writes, logged
      * batches, hints and Paxos are unaffected. Read once at startup. */

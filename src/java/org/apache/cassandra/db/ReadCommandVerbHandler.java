@@ -22,6 +22,7 @@ import com.google.common.base.Preconditions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.partitions.UnfilteredPartitionIterator;
 import org.apache.cassandra.dht.AbstractBounds;
@@ -31,11 +32,13 @@ import org.apache.cassandra.exceptions.InvalidRequestException;
 import org.apache.cassandra.exceptions.InvalidRoutingException;
 import org.apache.cassandra.exceptions.QueryCancelledException;
 import org.apache.cassandra.exceptions.RetryOnDifferentSystemException;
+import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.metrics.TCMMetrics;
 import org.apache.cassandra.net.IVerbHandler;
 import org.apache.cassandra.net.Message;
 import org.apache.cassandra.net.MessagingService;
+import org.apache.cassandra.net.ReplicaReadLoopRouter;
 import org.apache.cassandra.schema.SchemaConstants;
 import org.apache.cassandra.service.StorageService;
 import org.apache.cassandra.tcm.ClusterMetadata;
@@ -46,6 +49,7 @@ import org.apache.cassandra.utils.FBUtilities;
 
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.apache.cassandra.exceptions.RequestFailureReason.RETRY_ON_DIFFERENT_TRANSACTION_SYSTEM;
+import static org.apache.cassandra.utils.MonotonicClock.Global.approxTime;
 
 public class ReadCommandVerbHandler implements IVerbHandler<ReadCommand>
 {
@@ -103,6 +107,16 @@ public class ReadCommandVerbHandler implements IVerbHandler<ReadCommand>
             MessagingService.instance().send(reply, message.from());
             return;
         }
+        catch (ReadWouldBlockException e)
+        {
+            // Only on an event loop (ReplicaReadLoopRouter); doRead closed its resources. Deliver the message again
+            // on Stage.READ, where blocking is allowed: the sink checks expiry and answers failures as for any
+            // delivery. execute, not maybeExecuteImmediately, which could run it right here.
+            ReplicaReadLoopRouter.recordGiveUp();
+            MessageParams.reset();
+            Stage.READ.execute(() -> redoOnStage(message));
+            return;
+        }
         catch (RetryOnDifferentSystemException e)
         {
             logger.debug("Responding with retry on different system");
@@ -133,6 +147,16 @@ public class ReadCommandVerbHandler implements IVerbHandler<ReadCommand>
             Tracing.trace("Discarding partial response to {} (timed out)", message.from());
             MessagingService.instance().metrics.recordDroppedMessage(message, message.elapsedSinceCreated(NANOSECONDS), NANOSECONDS);
         }
+    }
+
+    private static void redoOnStage(Message<ReadCommand> message)
+    {
+        if (approxTime.isAfter(approxTime.now(), message.expiresAtNanos()))
+        {
+            MessagingService.instance().metrics.recordDroppedMessage(message, message.elapsedSinceCreated(NANOSECONDS), NANOSECONDS);
+            return;
+        }
+        MessagingService.instance().inboundSink.accept(message);
     }
 
     private ClusterMetadata checkSchemaVersion(ClusterMetadata metadata, Message<ReadCommand> message)

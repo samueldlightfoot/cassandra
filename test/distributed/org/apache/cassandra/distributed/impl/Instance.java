@@ -125,6 +125,7 @@ import org.apache.cassandra.net.ArtificialLatency;
 import org.apache.cassandra.net.Message;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.NoPayload;
+import org.apache.cassandra.net.ReplicaReadLoopRouter;
 import org.apache.cassandra.net.ResponseLoopRouter;
 import org.apache.cassandra.net.ShardInboundRouter;
 import org.apache.cassandra.net.Verb;
@@ -599,6 +600,7 @@ public class Instance extends IsolatedExecutor implements IInvokableInstance
                 // fully deserialized (no small/large split), so this routes a superset of production —
                 // harmless, since routing is only ever an optimization.
                 if (ResponseLoopRouter.tryRoute(messageIn, locals, deliver)
+                    || ReplicaReadLoopRouter.tryRoute(messageIn, locals, deliver)
                     || ShardInboundRouter.tryRoute(messageIn, locals, deliver))
                     return;
                 executor.execute(locals, deliver);

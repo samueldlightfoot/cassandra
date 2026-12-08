@@ -432,6 +432,7 @@ public class InboundMessageHandler extends AbstractMessageHandler
         // messages deserialize on-stage, so their key isn't knowable here - they take the Stage path.
         if (task instanceof ProcessSmallMessage
             && (ResponseLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
+                || ReplicaReadLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
                 || ShardInboundRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)))
             return;
 
