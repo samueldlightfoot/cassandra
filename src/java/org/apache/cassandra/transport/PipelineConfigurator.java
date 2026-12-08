@@ -40,6 +40,7 @@ import org.apache.cassandra.net.FrameEncoder;
 import org.apache.cassandra.net.FrameEncoderCrc;
 import org.apache.cassandra.net.FrameEncoderLZ4;
 import org.apache.cassandra.net.GlobalBufferPoolAllocator;
+import org.apache.cassandra.net.LoopSteeringGroup;
 import org.apache.cassandra.security.ISslContextFactory;
 import org.apache.cassandra.security.SSLFactory;
 import org.apache.cassandra.transport.messages.StartupMessage;
@@ -65,7 +66,9 @@ import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.util.Version;
+import io.netty.util.concurrent.EventExecutor;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_STEERING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.TEST_UNSAFE_VERBOSE_DEBUG_CLIENT_PROTOCOL;
 import static org.apache.cassandra.net.SocketFactory.newSslHandler;
 
@@ -79,6 +82,8 @@ import static org.apache.cassandra.net.SocketFactory.newSslHandler;
 public class PipelineConfigurator
 {
     private static final Logger logger = LoggerFactory.getLogger(PipelineConfigurator.class);
+    /** See {@code CQL_NATIVE_LOOP_STEERING}. Read once at startup. */
+    private static final boolean NATIVE_LOOP_STEERING = CQL_NATIVE_LOOP_STEERING.getBoolean();
 
     // Not to be used in production, this causes a Netty logging handler to be added to the pipeline,
     // which will throttle a system under any normal load.
@@ -155,7 +160,7 @@ public class PipelineConfigurator
                                     .childOption(ChannelOption.ALLOCATOR, CBUtil.allocator)
                                     .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(8 * 1024, 32 * 1024));
         if (workerGroup != null)
-            bootstrap = bootstrap.group(workerGroup);
+            bootstrap = bootstrap.group(workerGroup, childGroup(workerGroup));
 
         ChannelInitializer<Channel> initializer = initializer(connectionFactory);
         bootstrap.childHandler(initializer);
@@ -164,6 +169,18 @@ public class PipelineConfigurator
         logger.info("Using Netty Version: {}", Version.identify().entrySet());
         logger.info("Starting listening for CQL clients on {} ({})...", socket, tlsEncryptionPolicy.description());
         return bootstrap.bind(socket);
+    }
+
+    /** @return the group that serves accepted connections: the loops, placed by source port when steering is on */
+    @VisibleForTesting
+    static EventLoopGroup childGroup(EventLoopGroup workerGroup)
+    {
+        EventExecutor[] loops = NativeLoops.loops();
+        // Only the registered native loops can be steered onto; any other group keeps Netty's placement
+        if (!NATIVE_LOOP_STEERING || loops == null || loops.length == 0 || workerGroup.iterator().next() != loops[0])
+            return workerGroup;
+        logger.info("Placing each client connection on event loop (source port mod {})", loops.length);
+        return new LoopSteeringGroup(loops);
     }
 
     protected ChannelInitializer<Channel> initializer(Connection.Factory connectionFactory)

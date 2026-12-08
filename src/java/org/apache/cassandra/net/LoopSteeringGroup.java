@@ -37,20 +37,21 @@ import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future; // checkstyle: permit this import
 
 /**
- * The native-transport loops as the child group of the loop-connection listener. Each accepted channel is registered on
- * loop (source port mod N), and a peer's loop i binds a source port that is i mod its own loop count, so with equal
- * counts its connection lands on our loop i, the loop its replies must reach.
+ * The native-transport loops as the child group of a listener. Each accepted channel is registered on loop (source port
+ * mod N). On the loop-connection listener a peer's loop i binds a source port that is i mod its own loop count, so
+ * with equal counts its connection lands on our loop i, the loop its replies must reach; on the CQL listener a client
+ * that picks its source ports chooses each connection's loop.
  * <p>
  * The loops belong to the native transport: shutting this group down leaves them running.
  */
-final class LoopSteeringGroup extends AbstractEventExecutorGroup implements EventLoopGroup
+public final class LoopSteeringGroup extends AbstractEventExecutorGroup implements EventLoopGroup
 {
     /** Steered source ports, above the usual ephemeral ranges' starts to make collisions rare. */
     private static final int FIRST_PORT = 49152, LAST_PORT = 65535;
 
     private final EventLoop[] loops;
 
-    LoopSteeringGroup(EventExecutor[] loops)
+    public LoopSteeringGroup(EventExecutor[] loops)
     {
         this.loops = Arrays.stream(loops).map(EventLoop.class::cast).toArray(EventLoop[]::new);
     }

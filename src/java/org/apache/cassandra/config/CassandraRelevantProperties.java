@@ -236,6 +236,10 @@ public enum CassandraRelevantProperties
      * CPUs or a-b ranges, e.g. {@code 4-31}). The loop count becomes the number of CPUs listed. Unset leaves loops
      * unpinned. Read once at startup. */
     CQL_NATIVE_LOOP_CPUS("cassandra.tpc.native_loop_cpus"),
+    /** Place each client connection on native-transport event loop (source port mod loop count), so a client that
+     * picks its source ports, as a shard-aware driver does, decides which loop serves each connection and can give
+     * every loop an equal share. Unset or false keeps Netty's round-robin placement. Read once at startup. */
+    CQL_NATIVE_LOOP_STEERING("cassandra.tpc.native_loop_steering", "false"),
     /** Extend {@link #CQL_INLINE_READS} to single-partition QUORUM and LOCAL_QUORUM reads: replica replies are
      * delivered to the event loop that decoded the request, and the read finishes there. A digest mismatch moves the
      * read repair to the request pool. Needs {@link #CQL_INLINE_READS} and {@link #ASYNC_COORDINATOR_READS}. Read
