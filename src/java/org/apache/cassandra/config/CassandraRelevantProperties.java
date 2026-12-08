@@ -221,6 +221,13 @@ public enum CassandraRelevantProperties
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
      * Independent of shard routing. Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
+    /** Number of native-transport event loops, instead of Netty's default of twice the available processors. 0 keeps
+     * the default. Ignored when {@link #CQL_NATIVE_LOOP_CPUS} is set. Read once at startup. */
+    CQL_NATIVE_LOOPS("cassandra.tpc.native_loops", "0"),
+    /** Pin each native-transport event loop to one CPU: the i-th loop thread to the i-th CPU listed (comma-separated
+     * CPUs or a-b ranges, e.g. {@code 4-31}). The loop count becomes the number of CPUs listed. Unset leaves loops
+     * unpinned. Read once at startup. */
+    CQL_NATIVE_LOOP_CPUS("cassandra.tpc.native_loop_cpus"),
     /** Extend {@link #CQL_INLINE_READS} to single-partition QUORUM and LOCAL_QUORUM reads: replica replies are
      * delivered to the event loop that decoded the request, and the read finishes there. A digest mismatch moves the
      * read repair to the request pool. Needs {@link #CQL_INLINE_READS} and {@link #ASYNC_COORDINATOR_READS}. Read

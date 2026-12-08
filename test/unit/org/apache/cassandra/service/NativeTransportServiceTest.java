@@ -29,6 +29,10 @@ import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.config.EncryptionOptions;
 import org.apache.cassandra.transport.Server;
 
+import io.netty.channel.MultithreadEventLoopGroup;
+
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_CPUS;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -49,6 +53,44 @@ public class NativeTransportServiceTest
     public void resetConfig()
     {
         DatabaseDescriptor.updateNativeProtocolEncryptionOptions(update -> new EncryptionOptions.ClientEncryptionOptions.Builder(defaultOptions).build());
+    }
+
+    @Test
+    public void configuredLoopCount()
+    {
+        CQL_NATIVE_LOOPS.setString("3");
+        try
+        {
+            withService((NativeTransportService service) -> {
+                service.initialize();
+                assertEquals(3, ((MultithreadEventLoopGroup) service.getWorkerGroup()).executorCount());
+            }, false, 1);
+        }
+        finally
+        {
+            CQL_NATIVE_LOOPS.reset();
+        }
+    }
+
+    @Test
+    public void pinnedLoopsKeepNettyThreadNames() throws Exception
+    {
+        // Pinning fails off Linux; the loop must still run, unpinned, under the name Netty's default factory gives it
+        CQL_NATIVE_LOOP_CPUS.setString("0,1");
+        try
+        {
+            withService((NativeTransportService service) -> {
+                service.initialize();
+                MultithreadEventLoopGroup group = (MultithreadEventLoopGroup) service.getWorkerGroup();
+                assertEquals(2, group.executorCount());
+                String name = group.next().submit(() -> Thread.currentThread().getName()).syncUninterruptibly().getNow();
+                assertTrue(name, name.startsWith("epollEventLoopGroup-") || name.startsWith("nioEventLoopGroup-"));
+            }, false, 1);
+        }
+        finally
+        {
+            CQL_NATIVE_LOOP_CPUS.reset();
+        }
     }
 
     @Test

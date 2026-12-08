@@ -31,10 +31,12 @@ import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.config.EncryptionOptions;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.transport.Server;
 import org.apache.cassandra.utils.NativeLibrary;
 
 import io.netty.channel.EventLoopGroup;
+import io.netty.channel.MultithreadEventLoopGroup;
 import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollEventLoopGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -64,16 +66,19 @@ public class NativeTransportService
         if (initialized)
             return;
 
+        int loops = NativeLoops.count();
         if (useEpoll())
         {
-            workerGroup = new EpollEventLoopGroup();
-            logger.info("Netty using native Epoll event loop");
+            workerGroup = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class));
+            logger.info("Netty using native Epoll event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
         }
         else
         {
-            workerGroup = new NioEventLoopGroup();
-            logger.info("Netty using Java NIO event loop");
+            workerGroup = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class));
+            logger.info("Netty using Java NIO event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
         }
+
+        NativeLoops.register(workerGroup);
 
         int nativePort = DatabaseDescriptor.getNativeTransportPort();
         InetAddress nativeAddr = DatabaseDescriptor.getRpcAddress();
@@ -123,6 +128,8 @@ public class NativeTransportService
         ClientMetrics.instance.release();
         server = null;
 
+        // Routing new work to the loops stops before they shut down; a refused hand-off falls back to its stage
+        NativeLoops.unregister();
         // shutdown executors used by netty for native transport server
         if (workerGroup != null)
             workerGroup.shutdownGracefully(3, 5, TimeUnit.SECONDS).awaitUninterruptibly();

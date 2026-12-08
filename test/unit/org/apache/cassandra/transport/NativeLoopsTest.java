@@ -1,0 +1,72 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.apache.cassandra.transport;
+
+import org.junit.After;
+import org.junit.Test;
+
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_CPUS;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+public class NativeLoopsTest
+{
+    @After
+    public void reset()
+    {
+        CQL_NATIVE_LOOPS.reset();
+        CQL_NATIVE_LOOP_CPUS.reset();
+    }
+
+    @Test
+    public void cpusKeepListedOrder()
+    {
+        assertArrayEquals(new int[]{ 4, 5, 6, 9, 2 }, NativeLoops.cpus("4-6, 9,2"));
+        assertArrayEquals(new int[]{ 7 }, NativeLoops.cpus("7"));
+    }
+
+    @Test
+    public void blankMeansUnpinned()
+    {
+        assertNull(NativeLoops.cpus(null));
+        assertNull(NativeLoops.cpus("  "));
+    }
+
+    @Test
+    public void badListsAreRefused()
+    {
+        assertThatThrownBy(() -> NativeLoops.cpus("6-4")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NativeLoops.cpus("1-2-3")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NativeLoops.cpus("1,2,1")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> NativeLoops.cpus("a")).isInstanceOf(NumberFormatException.class);
+    }
+
+    @Test
+    public void cpuListSetsTheCount()
+    {
+        assertEquals(0, NativeLoops.count());
+        CQL_NATIVE_LOOPS.setString("6");
+        assertEquals(6, NativeLoops.count());
+        CQL_NATIVE_LOOP_CPUS.setString("0-2");
+        assertEquals("a CPU list overrides the plain count", 3, NativeLoops.count());
+    }
+}
