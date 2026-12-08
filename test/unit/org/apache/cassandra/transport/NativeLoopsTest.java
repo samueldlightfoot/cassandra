@@ -18,8 +18,13 @@
 
 package org.apache.cassandra.transport;
 
+import java.util.concurrent.TimeUnit;
+
 import org.junit.After;
 import org.junit.Test;
+
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.util.concurrent.EventExecutor;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_CPUS;
@@ -58,6 +63,28 @@ public class NativeLoopsTest
         assertThatThrownBy(() -> NativeLoops.cpus("1-2-3")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> NativeLoops.cpus("1,2,1")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> NativeLoops.cpus("a")).isInstanceOf(NumberFormatException.class);
+    }
+
+    @Test
+    public void eachLoopKnowsItsIndex() throws Exception
+    {
+        NioEventLoopGroup group = new NioEventLoopGroup(3);
+        try
+        {
+            NativeLoops.register(group);
+            EventExecutor[] loops = NativeLoops.loops();
+            for (int i = 0; i < loops.length; i++)
+                assertEquals(i, (int) loops[i].submit(NativeLoops::currentIndex).get());
+            assertEquals("not a loop thread", -1, NativeLoops.currentIndex());
+
+            NativeLoops.unregister();
+            assertEquals("unregistered loops are no longer loops", -1, (int) loops[0].submit(NativeLoops::currentIndex).get());
+        }
+        finally
+        {
+            NativeLoops.unregister();
+            group.shutdownGracefully(0, 1, TimeUnit.SECONDS).syncUninterruptibly();
+        }
     }
 
     @Test

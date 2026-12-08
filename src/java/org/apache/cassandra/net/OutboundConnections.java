@@ -18,31 +18,44 @@
 package org.apache.cassandra.net;
 
 import java.nio.channels.ClosedChannelException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.carrotsearch.hppc.ObjectObjectHashMap;
+import com.codahale.metrics.Counter;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.locator.InetAddressAndPort;
+import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.metrics.InternodeOutboundMetrics;
+import org.apache.cassandra.metrics.MessagingMetrics;
+import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.utils.NoSpamLogger;
 import org.apache.cassandra.utils.concurrent.Condition;
 import org.apache.cassandra.utils.concurrent.FutureCombiner;
 import org.apache.cassandra.utils.concurrent.UncheckedInterruptedException;
 
+import io.netty.channel.EventLoop;
+import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future; // checkstyle: permit this import
 
 import static java.lang.Math.max;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.OTCP_LARGE_MESSAGE_THRESHOLD;
 import static org.apache.cassandra.gms.Gossiper.instance;
+import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 import static org.apache.cassandra.net.ConnectionType.LARGE_MESSAGES;
 import static org.apache.cassandra.net.ConnectionType.SMALL_MESSAGES;
 import static org.apache.cassandra.net.ConnectionType.URGENT_MESSAGES;
@@ -51,6 +64,7 @@ import static org.apache.cassandra.net.MessagingService.current_version;
 import static org.apache.cassandra.net.ResourceLimits.Concurrent;
 import static org.apache.cassandra.net.ResourceLimits.EndpointAndGlobal;
 import static org.apache.cassandra.net.ResourceLimits.Limit;
+import static org.apache.cassandra.utils.Clock.Global.nanoTime;
 import static org.apache.cassandra.utils.concurrent.Condition.newOneTimeCondition;
 
 /**
@@ -72,20 +86,53 @@ public class OutboundConnections
     public static final int LARGE_MESSAGE_THRESHOLD = OTCP_LARGE_MESSAGE_THRESHOLD.getInt()
     - max(max(HEADER_LENGTH, HEADER_AND_TRAILER_LENGTH), FrameEncoderLZ4.HEADER_AND_TRAILER_LENGTH);
 
+    /** See {@code CQL_INTERNODE_LOOP_CONNECTIONS}. Read once at startup. */
+    public static final boolean LOOP_CONNECTIONS = CQL_INTERNODE_LOOP_CONNECTIONS.getBoolean();
+    private static final long LOOP_CONNECT_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1);
+
+    private static final DefaultNameFactory FACTORY = new DefaultNameFactory(MessagingMetrics.TYPE_NAME);
+    /** Reads and read replies sent on the sending loop's own connection. */
+    private static final Counter loopSends = Metrics.counter(FACTORY.createMetricName("LoopConnectionSends"));
+    /** Reads and read replies sent from a loop on the shared connections: the loop's connection was not established. */
+    private static final Counter loopFallbacks = Metrics.counter(FACTORY.createMetricName("LoopConnectionFallbacks"));
+
     private final Condition metricsReady = newOneTimeCondition();
     private volatile InternodeOutboundMetrics metrics;
     private final Limit reserveCapacity;
+    private final EndpointAndGlobal reserveCapacityInBytes;
 
     private OutboundConnectionSettings template;
     public final OutboundConnection small;
     public final OutboundConnection large;
     public final OutboundConnection urgent;
 
+    /** One small-message connection per native-transport loop, for the loops in use when it was built. */
+    private static final class LoopConnections
+    {
+        final EventExecutor[] loops;
+        final AtomicReferenceArray<OutboundConnection> connections;
+        /** Per loop, when it may next try to connect; each entry is touched only by its own loop. */
+        final long[] retryAt;
+
+        LoopConnections(EventExecutor[] loops)
+        {
+            this.loops = loops;
+            this.connections = new AtomicReferenceArray<>(loops.length);
+            this.retryAt = new long[loops.length];
+            Arrays.fill(retryAt, nanoTime());
+        }
+    }
+
+    /** Null until a loop first sends to this peer, and again once closed with the loops. */
+    private volatile LoopConnections loopConnections;
+    /** Guarded by this. Once the peer's connections close no loop connection is created. */
+    private boolean closed;
+
     private OutboundConnections(OutboundConnectionSettings template)
     {
         this.template = template = template.withDefaultReserveLimits();
         reserveCapacity = new Concurrent(template.applicationSendQueueReserveEndpointCapacityInBytes);
-        EndpointAndGlobal reserveCapacityInBytes = new EndpointAndGlobal(reserveCapacity, template.applicationSendQueueReserveGlobalCapacityInBytes);
+        reserveCapacityInBytes = new EndpointAndGlobal(reserveCapacity, template.applicationSendQueueReserveGlobalCapacityInBytes);
         this.small = new OutboundConnection(SMALL_MESSAGES, template, reserveCapacityInBytes);
         this.large = new OutboundConnection(LARGE_MESSAGES, template, reserveCapacityInBytes);
         this.urgent = new OutboundConnection(URGENT_MESSAGES, template, reserveCapacityInBytes);
@@ -96,7 +143,132 @@ public class OutboundConnections
      */
     public void enqueue(Message msg, ConnectionType type) throws ClosedChannelException
     {
+        if (LOOP_CONNECTIONS && type == null && (msg.verb() == Verb.READ_REQ || msg.verb() == Verb.READ_RSP))
+        {
+            OutboundConnection loop = loopConnectionFor(msg);
+            if (loop != null)
+            {
+                try
+                {
+                    loop.enqueue(msg);
+                    loopSends.inc();
+                    return;
+                }
+                catch (ClosedChannelException e)
+                {
+                    // Its loop is shutting down. Only the shared connections decide that the peer is gone
+                    loopFallbacks.inc();
+                }
+            }
+        }
         connectionFor(msg, type).enqueue(msg);
+    }
+
+    /**
+     * Never queues on a loop connection that is not established: one would hold the message through reconnect
+     * backoff, and a restarting peer accepts on the shared connections first.
+     *
+     * @return the established connection owned by the current loop, or null to use the shared connections
+     */
+    private OutboundConnection loopConnectionFor(Message<?> msg)
+    {
+        int index = NativeLoops.currentIndex();
+        if (index < 0 || connectionTypeFor(msg, null) != SMALL_MESSAGES)
+            return null;
+
+        LoopConnections current = loopConnections;
+        if (current == null || current.loops != NativeLoops.loops())
+            current = currentLoopConnections();
+        if (current == null || index >= current.loops.length)
+        {
+            loopFallbacks.inc();
+            return null;
+        }
+
+        OutboundConnection connection = current.connections.get(index);
+        if (connection != null && connection.isConnected())
+            return connection;
+
+        loopFallbacks.inc();
+        long now = nanoTime();
+        if (now - current.retryAt[index] >= 0)
+        {
+            current.retryAt[index] = now + LOOP_CONNECT_RETRY_NANOS;
+            if (connection == null)
+                connection = createLoopConnection(current, index);
+            if (connection != null)
+                connection.connectIfIdle();
+        }
+        return null;
+    }
+
+    /** @return the loop connections for the running loops, or null if there are none or this peer is closed */
+    private synchronized LoopConnections currentLoopConnections()
+    {
+        EventExecutor[] loops = NativeLoops.loops();
+        if (closed || loops == null)
+            return null;
+        LoopConnections current = loopConnections;
+        // Connections built for earlier loops were closed with them (closeLoopConnections)
+        if (current == null || current.loops != loops)
+            loopConnections = current = new LoopConnections(loops);
+        return current;
+    }
+
+    private synchronized OutboundConnection createLoopConnection(LoopConnections current, int index)
+    {
+        if (closed || loopConnections != current)
+            return null;
+        OutboundConnection connection = current.connections.get(index);
+        if (connection == null)
+        {
+            connection = new OutboundConnection(SMALL_MESSAGES, loopTemplate(template, current.loops.length),
+                                                reserveCapacityInBytes, (EventLoop) current.loops[index]);
+            current.connections.set(index, connection);
+        }
+        return connection;
+    }
+
+    /** Each loop connection gets an equal share of one connection's queue, so the peer's limits do not grow with the loop count. */
+    private static OutboundConnectionSettings loopTemplate(OutboundConnectionSettings template, int loops)
+    {
+        Integer capacity = template.applicationSendQueueCapacityInBytes;
+        int perConnection = capacity != null ? capacity : DatabaseDescriptor.getInternodeApplicationSendQueueCapacityInBytes();
+        return template.withApplicationSendQueueCapacityInBytes(max(1 << 10, perConnection / loops));
+    }
+
+    /**
+     * Close the loop connections and stop creating them until the loops are registered again. The loops must outlive
+     * their connections, so this runs before they shut down.
+     */
+    synchronized Future<Void> closeLoopConnections()
+    {
+        LoopConnections current = loopConnections;
+        loopConnections = null;
+        List<Future<Void>> closing = new ArrayList<>();
+        if (current != null)
+        {
+            for (int i = 0; i < current.connections.length(); i++)
+            {
+                OutboundConnection connection = current.connections.get(i);
+                if (connection != null)
+                    closing.add(connection.close(true));
+            }
+        }
+        return FutureCombiner.nettySuccessListener(closing);
+    }
+
+    private void forEachLoopConnection(Consumer<OutboundConnection> action)
+    {
+        LoopConnections current = loopConnections;
+        if (current == null)
+            return;
+        for (int i = 0; i < current.connections.length(); i++)
+        {
+            OutboundConnection connection = current.connections.get(i);
+            if (connection != null)
+                action.accept(connection);
+        }
     }
 
     static <K> OutboundConnections tryRegister(ConcurrentMap<K, OutboundConnections> in, K key, OutboundConnectionSettings settings)
@@ -132,9 +304,16 @@ public class OutboundConnections
     synchronized Future<Void> reconnectWithNewIp(InetAddressAndPort addr)
     {
         template = template.withConnectTo(addr);
-        return FutureCombiner.nettySuccessListener(
-            apply(c -> c.reconnectWith(template))
-        );
+        List<Future<Void>> reconnecting = new ArrayList<>(ImmutableList.of(urgent.reconnectWith(template),
+                                                                                      small.reconnectWith(template),
+                                                                                      large.reconnectWith(template)));
+        LoopConnections current = loopConnections;
+        if (current != null)
+        {
+            OutboundConnectionSettings loopTemplate = loopTemplate(template, current.loops.length);
+            forEachLoopConnection(c -> reconnecting.add(c.reconnectWith(loopTemplate)));
+        }
+        return FutureCombiner.nettySuccessListener(reconnecting);
     }
 
     /**
@@ -144,6 +323,7 @@ public class OutboundConnections
      */
     synchronized Future<Void> scheduleClose(long time, TimeUnit unit, boolean flushQueues)
     {
+        closed = true;
         // immediately release our metrics, so that if we need to re-open immediately we can safely register a new one
         releaseMetrics();
         return FutureCombiner.nettySuccessListener(
@@ -158,6 +338,7 @@ public class OutboundConnections
      */
     synchronized Future<Void> close(boolean flushQueues)
     {
+        closed = true;
         // immediately release our metrics, so that if we need to re-open immediately we can safely register a new one
         releaseMetrics();
         return FutureCombiner.nettySuccessListener(
@@ -194,10 +375,22 @@ public class OutboundConnections
      */
     private <V> List<V> apply(Function<OutboundConnection, V> f)
     {
-        return ImmutableList.of(
-            f.apply(urgent), f.apply(small), f.apply(large)
-        );
+        ImmutableList.Builder<V> results = ImmutableList.builder();
+        results.add(f.apply(urgent), f.apply(small), f.apply(large));
+        forEachLoopConnection(c -> results.add(f.apply(c)));
+        return results.build();
     }
+
+    @VisibleForTesting
+    OutboundConnection loopConnection(int index)
+    {
+        LoopConnections current = loopConnections;
+        return current == null || index >= current.connections.length() ? null : current.connections.get(index);
+    }
+
+    public static long loopSendCount() { return loopSends.getCount(); }
+    public static long loopFallbackCount() { return loopFallbacks.getCount(); }
+
 
     @VisibleForTesting
     OutboundConnection connectionFor(Message<?> message)

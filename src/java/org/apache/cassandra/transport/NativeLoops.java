@@ -34,6 +34,7 @@ import org.apache.cassandra.utils.NativeLibrary;
 import io.netty.channel.EventLoopGroup;
 import io.netty.util.concurrent.DefaultThreadFactory;
 import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_CPUS;
@@ -50,6 +51,16 @@ public final class NativeLoops
     /** The running loops, for work routed to them from elsewhere; null when the native transport is not running. */
     private static volatile EventExecutor[] loops;
 
+    /** On a loop thread, that loop's index in {@link #loops}; -1 on every other thread. */
+    private static final FastThreadLocal<Integer> index = new FastThreadLocal<Integer>()
+    {
+        @Override
+        protected Integer initialValue()
+        {
+            return -1;
+        }
+    };
+
     private NativeLoops() {}
 
     /** Publish {@code group}'s loops (see {@link #loops()}). */
@@ -57,7 +68,14 @@ public final class NativeLoops
     {
         List<EventExecutor> all = new ArrayList<>();
         group.forEach(all::add);
-        loops = all.toArray(new EventExecutor[0]);
+        EventExecutor[] published = all.toArray(new EventExecutor[0]);
+        loops = published;
+        // Until its task runs a loop reports -1, which callers treat as "not on a loop"
+        for (int i = 0; i < published.length; i++)
+        {
+            int loop = i;
+            published[i].execute(() -> index.set(loop));
+        }
     }
 
     public static void unregister()
@@ -69,6 +87,12 @@ public final class NativeLoops
     public static EventExecutor[] loops()
     {
         return loops;
+    }
+
+    /** @return the index in {@link #loops()} of the loop running this thread, or -1 if this is not a registered loop */
+    public static int currentIndex()
+    {
+        return loops == null ? -1 : index.get();
     }
 
     /** @return how many loops to create; 0 means Netty's default */

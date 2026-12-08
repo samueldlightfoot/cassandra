@@ -221,6 +221,10 @@ public enum CassandraRelevantProperties
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
      * Independent of shard routing. Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
+    /** Give each native-transport event loop its own small-message connection to each peer, used for the reads and
+     * read replies that loop sends, so sending one costs no hand-off to an internode loop. Other messages, and any
+     * read sent while the loop's connection is not established, use the shared connections. Read once at startup. */
+    CQL_INTERNODE_LOOP_CONNECTIONS("cassandra.tpc.internode_loop_connections", "false"),
     /** Number of native-transport event loops, instead of Netty's default of twice the available processors. 0 keeps
      * the default. Ignored when {@link #CQL_NATIVE_LOOP_CPUS} is set. Read once at startup. */
     CQL_NATIVE_LOOPS("cassandra.tpc.native_loops", "0"),

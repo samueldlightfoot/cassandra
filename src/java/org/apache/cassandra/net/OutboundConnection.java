@@ -316,9 +316,15 @@ public class OutboundConnection
 
     OutboundConnection(ConnectionType type, OutboundConnectionSettings settings, EndpointAndGlobal reserveCapacityInBytes)
     {
+        this(type, settings, reserveCapacityInBytes, null);
+    }
+
+    /** @param eventLoop the loop to own this connection, or null for the next internode loop */
+    OutboundConnection(ConnectionType type, OutboundConnectionSettings settings, EndpointAndGlobal reserveCapacityInBytes, EventLoop eventLoop)
+    {
         this.template = settings.withDefaults(ConnectionCategory.MESSAGING);
         this.type = type;
-        this.eventLoop = template.socketFactory.defaultGroup().next();
+        this.eventLoop = eventLoop != null ? eventLoop : template.socketFactory.defaultGroup().next();
         this.pendingCapacityInBytes = template.applicationSendQueueCapacityInBytes;
         this.reserveCapacityInBytes = reserveCapacityInBytes;
         this.callbacks = template.callbacks;
@@ -1265,6 +1271,16 @@ public class OutboundConnection
         }
 
         return new Initiate().initiate();
+    }
+
+    /**
+     * Start connecting if not connected or connecting. With nothing queued a failed attempt is not retried, so the
+     * caller decides when to try again.
+     */
+    void connectIfIdle()
+    {
+        if (!isClosing() && !isConnected() && !state.isConnecting())
+            requestConnect();
     }
 
     /**

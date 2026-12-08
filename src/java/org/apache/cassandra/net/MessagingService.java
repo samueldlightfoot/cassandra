@@ -730,6 +730,25 @@ public class MessagingService extends MessagingServiceMBeanImpl implements Messa
         socketFactory.awaitTerminationUntil(deadlineNanos);
     }
 
+    /**
+     * Close every peer's native-transport loop connections, waiting up to {@code timeout}. Runs before the loops shut
+     * down, which must outlive the connections they own.
+     */
+    public void closeLoopConnections(long timeout, TimeUnit units)
+    {
+        List<Future<Void>> closing = new ArrayList<>();
+        for (OutboundConnections connections : channelManagers.values())
+            closing.add(connections.closeLoopConnections());
+        try
+        {
+            FutureCombiner.nettySuccessListener(closing).get(timeout, units);
+        }
+        catch (Throwable t)
+        {
+            logger.warn("Closing the native-transport loops' internode connections did not finish cleanly", t);
+        }
+    }
+
     private OutboundConnections getOutbound(InetAddressAndPort to, boolean tryRegister)
     {
         OutboundConnections connections = channelManagers.get(to);

@@ -30,6 +30,8 @@ import org.apache.cassandra.auth.AuthenticatedUser;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.config.EncryptionOptions;
 import org.apache.cassandra.metrics.ClientMetrics;
+import org.apache.cassandra.net.MessagingService;
+import org.apache.cassandra.net.OutboundConnections;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.transport.Server;
@@ -130,6 +132,8 @@ public class NativeTransportService
 
         // Routing new work to the loops stops before they shut down; a refused hand-off falls back to its stage
         NativeLoops.unregister();
+        if (OutboundConnections.LOOP_CONNECTIONS)
+            MessagingService.instance().closeLoopConnections(5, TimeUnit.SECONDS);
         // shutdown executors used by netty for native transport server
         if (workerGroup != null)
             workerGroup.shutdownGracefully(3, 5, TimeUnit.SECONDS).awaitUninterruptibly();
