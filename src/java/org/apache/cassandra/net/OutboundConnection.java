@@ -19,6 +19,7 @@
 package org.apache.cassandra.net;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.nio.channels.ClosedChannelException;
@@ -120,6 +121,10 @@ public class OutboundConnection
     private static final AtomicReferenceFieldUpdater<OutboundConnection, Future> scheduledCloseUpdater = AtomicReferenceFieldUpdater.newUpdater(OutboundConnection.class, Future.class, "scheduledClose");
 
     private final EventLoop eventLoop;
+    /** For a native-transport loop's connection, its loop's index and the loop count; otherwise -1 and 0. */
+    private final int loopIndex, loopCount;
+    /** Consecutive attempts whose steered source port could not be bound; touched only on the eventLoop. */
+    private int steerFailures;
     private final Delivery delivery;
 
     private final OutboundMessageCallbacks callbacks;
@@ -316,15 +321,21 @@ public class OutboundConnection
 
     OutboundConnection(ConnectionType type, OutboundConnectionSettings settings, EndpointAndGlobal reserveCapacityInBytes)
     {
-        this(type, settings, reserveCapacityInBytes, null);
+        this(type, settings, reserveCapacityInBytes, null, -1, 0);
     }
 
-    /** @param eventLoop the loop to own this connection, or null for the next internode loop */
-    OutboundConnection(ConnectionType type, OutboundConnectionSettings settings, EndpointAndGlobal reserveCapacityInBytes, EventLoop eventLoop)
+    /**
+     * A connection owned by native-transport loop {@code loopIndex} of {@code loopCount}: it runs on that loop and
+     * binds a source port the peer maps back to its own loop {@code loopIndex}.
+     */
+    OutboundConnection(ConnectionType type, OutboundConnectionSettings settings, EndpointAndGlobal reserveCapacityInBytes,
+                       EventLoop eventLoop, int loopIndex, int loopCount)
     {
         this.template = settings.withDefaults(ConnectionCategory.MESSAGING);
         this.type = type;
         this.eventLoop = eventLoop != null ? eventLoop : template.socketFactory.defaultGroup().next();
+        this.loopIndex = loopIndex;
+        this.loopCount = loopCount;
         this.pendingCapacityInBytes = template.applicationSendQueueCapacityInBytes;
         this.reserveCapacityInBytes = reserveCapacityInBytes;
         this.callbacks = template.callbacks;
@@ -1114,6 +1125,9 @@ public class OutboundConnection
              */
             void onFailure(Throwable cause)
             {
+                if (loopIndex >= 0 && isBindFailure(cause))
+                    ++steerFailures;
+
                 if (cause instanceof ConnectException)
                     noSpamLogger.info("{} failed to connect", id(), cause);
                 else
@@ -1144,6 +1158,7 @@ public class OutboundConnection
                         assert !state.isClosed();
 
                         MessagingSuccess success = result.success();
+                        steerFailures = 0;
                         debug.onConnect(success.messagingVersion, settings);
                         state.disconnected().maintenance.cancel(false);
 
@@ -1250,7 +1265,7 @@ public class OutboundConnection
                 {
                     logger.info("ConnectionId {} is falling back to {} reconnect strategy for retry", id(), fallBackSslFallbackConnectionTypes[index]);
                 }
-                initiateMessaging(eventLoop, type, fallBackSslFallbackConnectionTypes[index], settings, result)
+                initiateMessaging(eventLoop, type, fallBackSslFallbackConnectionTypes[index], settings, steeredLocalAddress(), result)
                 .addListener(future -> {
                     if (future.isCancelled())
                         return;
@@ -1271,6 +1286,36 @@ public class OutboundConnection
         }
 
         return new Initiate().initiate();
+    }
+
+    /** After this many attempts in a row fail to bind a steered port, connect from any port: still correct, just unsteered. */
+    private static final int MAX_STEER_FAILURES = 5;
+
+    /** @return the source address for the next attempt: a steered port for a loop's connection, otherwise null (any) */
+    private InetSocketAddress steeredLocalAddress()
+    {
+        if (loopIndex < 0)
+            return null;
+        if (steerFailures >= MAX_STEER_FAILURES)
+        {
+            OutboundConnections.recordSteerMiss();
+            return null;
+        }
+        return new InetSocketAddress(FBUtilities.getJustLocalAddress(), LoopSteeringGroup.steeredPort(loopIndex, loopCount));
+    }
+
+    @VisibleForTesting
+    static boolean isBindFailure(Throwable cause)
+    {
+        for (Throwable t = cause; t != null; t = t.getCause())
+        {
+            String message = t.getMessage();
+            // Epoll reports these as native IO errors rather than BindException
+            if (t instanceof BindException
+                || (message != null && (message.contains("Address already in use") || message.contains("Cannot assign requested address"))))
+                return true;
+        }
+        return false;
     }
 
     /**

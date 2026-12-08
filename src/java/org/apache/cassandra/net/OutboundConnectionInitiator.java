@@ -102,16 +102,19 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     private final ConnectionType type;
     private final SslFallbackConnectionType sslConnectionType;
     private final OutboundConnectionSettings settings;
+    /** The source address to bind, or null to let the system choose. */
+    private final InetSocketAddress localAddress;
     private final Promise<Result<SuccessType>> resultPromise;
     private boolean isClosed;
 
     private OutboundConnectionInitiator(ConnectionType type, SslFallbackConnectionType sslConnectionType, OutboundConnectionSettings settings,
-                                        Promise<Result<SuccessType>> resultPromise)
+                                        InetSocketAddress localAddress, Promise<Result<SuccessType>> resultPromise)
     {
         this.type = type;
         this.sslConnectionType = sslConnectionType;
 
         this.settings = settings;
+        this.localAddress = localAddress;
         this.resultPromise = resultPromise;
     }
 
@@ -125,7 +128,7 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     public static Future<Result<StreamingSuccess>> initiateStreaming(EventLoop eventLoop, OutboundConnectionSettings settings,
                                                                      SslFallbackConnectionType sslConnectionType)
     {
-        return new OutboundConnectionInitiator<StreamingSuccess>(STREAMING, sslConnectionType, settings, AsyncPromise.withExecutor(eventLoop))
+        return new OutboundConnectionInitiator<StreamingSuccess>(STREAMING, sslConnectionType, settings, null, AsyncPromise.withExecutor(eventLoop))
                .initiate(eventLoop);
     }
 
@@ -139,7 +142,15 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     static Future<Result<MessagingSuccess>> initiateMessaging(EventLoop eventLoop, ConnectionType type, SslFallbackConnectionType sslConnectionType,
                                                               OutboundConnectionSettings settings, Promise<Result<MessagingSuccess>> result)
     {
-        return new OutboundConnectionInitiator<>(type, sslConnectionType, settings, result)
+        return initiateMessaging(eventLoop, type, sslConnectionType, settings, null, result);
+    }
+
+    /** @param localAddress the source address to bind, or null to let the system choose */
+    static Future<Result<MessagingSuccess>> initiateMessaging(EventLoop eventLoop, ConnectionType type, SslFallbackConnectionType sslConnectionType,
+                                                              OutboundConnectionSettings settings, InetSocketAddress localAddress,
+                                                              Promise<Result<MessagingSuccess>> result)
+    {
+        return new OutboundConnectionInitiator<>(type, sslConnectionType, settings, localAddress, result)
                .initiate(eventLoop);
     }
 
@@ -208,6 +219,8 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
 
         InetAddressAndPort remoteAddress = settings.connectTo;
         bootstrap.remoteAddress(new InetSocketAddress(remoteAddress.getAddress(), remoteAddress.getPort()));
+        if (localAddress != null)
+            bootstrap.localAddress(localAddress);
         return bootstrap;
     }
 

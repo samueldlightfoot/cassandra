@@ -33,6 +33,8 @@ import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.utils.NoSpamLogger;
 
+import io.netty.util.concurrent.EventExecutor;
+
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
@@ -55,6 +57,8 @@ public final class ResponseLoopRouter
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("ResponsesRoutedToRequestLoop"));
     /** Responses whose callback named an executor but went to the stage: a guard tripped or the executor refused. */
     private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("ResponseLoopFallbacks"));
+    /** Routed responses that arrived on their callback's own loop: no hand-off between threads. */
+    private static final Counter ownLoop = Metrics.counter(FACTORY.createMetricName("ResponsesOnOwnLoop"));
 
     /** See {@code CQL_WRITE_RESPONSES_ON_LOOP}. Read once at startup. */
     public static final boolean WRITE_RESPONSES_ON_LOOP = CQL_WRITE_RESPONSES_ON_LOOP.getBoolean();
@@ -65,6 +69,7 @@ public final class ResponseLoopRouter
 
     public static long routedCount() { return routed.getCount(); }
     public static long fallbackCount() { return fallbacks.getCount(); }
+    public static long ownLoopCount() { return ownLoop.getCount(); }
 
     /**
      * Runs {@code deliveryTask} on the executor that {@code message}'s callback names, carrying {@code locals}.
@@ -88,6 +93,8 @@ public final class ResponseLoopRouter
             if (message.isFailureResponse() || message.epoch().isAfter(ClusterMetadata.current().epoch))
                 return fallback();
 
+            if (executor instanceof EventExecutor && ((EventExecutor) executor).inEventLoop())
+                ownLoop.inc();
             executor.execute(() -> {
                 ExecutorLocals previous = locals.get();
                 try

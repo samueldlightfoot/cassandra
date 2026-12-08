@@ -61,6 +61,8 @@ public final class ReplicaReadLoopRouter
     public static final boolean ENABLED = CQL_REPLICA_READS_ON_LOOP.getBoolean() && ReadWouldBlockException.ENABLED;
 
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("ReplicaReadsOnLoop"));
+    /** Of those, reads run on the loop they arrived on, over a peer's loop connection. */
+    private static final Counter onArrivalLoop = Metrics.counter(FACTORY.createMetricName("ReplicaReadsOnArrivalLoop"));
     /** Reads sent to the stage up front because their table's recent reads mostly gave up. */
     private static final Counter skipped = Metrics.counter(FACTORY.createMetricName("ReplicaReadsSkipped"));
     /** Reads that started on a loop and were redone on the stage. */
@@ -71,6 +73,7 @@ public final class ReplicaReadLoopRouter
     private ReplicaReadLoopRouter() {}
 
     public static long routedCount() { return routed.getCount(); }
+    public static long arrivalLoopCount() { return onArrivalLoop.getCount(); }
     public static long skippedCount() { return skipped.getCount(); }
     public static long gaveUpCount() { return gaveUp.getCount(); }
     public static long fallbackCount() { return fallbacks.getCount(); }
@@ -119,9 +122,15 @@ public final class ReplicaReadLoopRouter
                 return false;
             }
 
-            EventExecutor loop = loops[Math.floorMod(read.partitionKey().hashCode(), loops.length)];
+            // A read that arrived on a loop stays there; queueing it, not running it inside frame decoding, keeps the
+            // loop's other channels served and keeps a failure away from the connection
+            int arrival = NativeLoops.currentIndex();
+            EventExecutor loop = arrival >= 0 && arrival < loops.length ? loops[arrival]
+                                                                       : loops[Math.floorMod(read.partitionKey().hashCode(), loops.length)];
             loop.execute(() -> runOnLoop(locals, deliveryTask, hits));
             routed.inc();
+            if (loop.inEventLoop())
+                onArrivalLoop.inc();
             return true;
         }
         catch (Throwable t)

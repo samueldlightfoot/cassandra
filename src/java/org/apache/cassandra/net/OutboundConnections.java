@@ -95,6 +95,8 @@ public class OutboundConnections
     private static final Counter loopSends = Metrics.counter(FACTORY.createMetricName("LoopConnectionSends"));
     /** Reads and read replies sent from a loop on the shared connections: the loop's connection was not established. */
     private static final Counter loopFallbacks = Metrics.counter(FACTORY.createMetricName("LoopConnectionFallbacks"));
+    /** Loop connection attempts made from an unsteered source port, after steered ports repeatedly failed to bind. */
+    private static final Counter loopSteerMisses = Metrics.counter(FACTORY.createMetricName("LoopConnectionSteerMisses"));
 
     private final Condition metricsReady = newOneTimeCondition();
     private volatile InternodeOutboundMetrics metrics;
@@ -223,18 +225,23 @@ public class OutboundConnections
         if (connection == null)
         {
             connection = new OutboundConnection(SMALL_MESSAGES, loopTemplate(template, current.loops.length),
-                                                reserveCapacityInBytes, (EventLoop) current.loops[index]);
+                                                reserveCapacityInBytes, (EventLoop) current.loops[index], index, current.loops.length);
             current.connections.set(index, connection);
         }
         return connection;
     }
 
-    /** Each loop connection gets an equal share of one connection's queue, so the peer's limits do not grow with the loop count. */
+    /**
+     * Loop connections go to the peer's loop-connection port. Each gets an equal share of one connection's queue, so the
+     * peer's limits do not grow with the loop count.
+     */
     private static OutboundConnectionSettings loopTemplate(OutboundConnectionSettings template, int loops)
     {
         Integer capacity = template.applicationSendQueueCapacityInBytes;
         int perConnection = capacity != null ? capacity : DatabaseDescriptor.getInternodeApplicationSendQueueCapacityInBytes();
-        return template.withApplicationSendQueueCapacityInBytes(max(1 << 10, perConnection / loops));
+        InetAddressAndPort connectTo = template.connectTo != null ? template.connectTo : template.to;
+        return template.withApplicationSendQueueCapacityInBytes(max(1 << 10, perConnection / loops))
+                       .withConnectTo(LoopListener.loopAddress(connectTo));
     }
 
     /**
@@ -390,7 +397,12 @@ public class OutboundConnections
 
     public static long loopSendCount() { return loopSends.getCount(); }
     public static long loopFallbackCount() { return loopFallbacks.getCount(); }
+    public static long loopSteerMissCount() { return loopSteerMisses.getCount(); }
 
+    static void recordSteerMiss()
+    {
+        loopSteerMisses.inc();
+    }
 
     @VisibleForTesting
     OutboundConnection connectionFor(Message<?> message)

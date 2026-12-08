@@ -81,6 +81,8 @@ public class NativeTransportService
         }
 
         NativeLoops.register(workerGroup);
+        if (OutboundConnections.LOOP_CONNECTIONS)
+            MessagingService.instance().openLoopListener(NativeLoops.loops());
 
         int nativePort = DatabaseDescriptor.getNativeTransportPort();
         InetAddress nativeAddr = DatabaseDescriptor.getRpcAddress();
@@ -133,7 +135,10 @@ public class NativeTransportService
         // Routing new work to the loops stops before they shut down; a refused hand-off falls back to its stage
         NativeLoops.unregister();
         if (OutboundConnections.LOOP_CONNECTIONS)
+        {
+            MessagingService.instance().closeLoopListener(5, TimeUnit.SECONDS);
             MessagingService.instance().closeLoopConnections(5, TimeUnit.SECONDS);
+        }
         // shutdown executors used by netty for native transport server
         if (workerGroup != null)
             workerGroup.shutdownGracefully(3, 5, TimeUnit.SECONDS).awaitUninterruptibly();

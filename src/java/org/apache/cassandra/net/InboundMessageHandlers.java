@@ -136,6 +136,12 @@ public final class InboundMessageHandlers
 
     InboundMessageHandler createHandler(FrameDecoder frameDecoder, ConnectionType type, Channel channel, int version)
     {
+        return createHandler(frameDecoder, type, channel, version, 1);
+    }
+
+    /** @param shares how many connections from this peer split one connection's queue: one per native-transport loop */
+    InboundMessageHandler createHandler(FrameDecoder frameDecoder, ConnectionType type, Channel channel, int version, int shares)
+    {
         InboundMessageHandler handler =
             handlerProvider.provide(frameDecoder,
 
@@ -146,7 +152,7 @@ public final class InboundMessageHandlers
                                     version,
                                     OutboundConnections.LARGE_MESSAGE_THRESHOLD,
 
-                                    queueCapacity,
+                                    Math.max(1 << 10, queueCapacity / shares),
                                     endpointReserveCapacity,
                                     globalReserveCapacity,
                                     endpointWaitQueue,

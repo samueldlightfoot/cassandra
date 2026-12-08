@@ -57,6 +57,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.ChannelPipeline;
+import io.netty.channel.EventLoopGroup;
 import io.netty.channel.group.ChannelGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.handler.codec.ByteToMessageDecoder;
@@ -64,6 +65,7 @@ import io.netty.handler.logging.LogLevel;
 import io.netty.handler.logging.LoggingHandler;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
+import io.netty.util.concurrent.EventExecutor;
 
 import static java.lang.Math.max;
 import static java.lang.Math.min;
@@ -94,13 +96,16 @@ public class InboundConnectionInitiator
         private final InboundConnectionSettings settings;
         private final ChannelGroup channelGroup;
         private final Consumer<ChannelPipeline> pipelineInjector;
+        /** On the loop-connection listener, the number of native-transport loops; otherwise 0. */
+        private final int loops;
 
         Initializer(InboundConnectionSettings settings, ChannelGroup channelGroup,
-                    Consumer<ChannelPipeline> pipelineInjector)
+                    Consumer<ChannelPipeline> pipelineInjector, int loops)
         {
             this.settings = settings;
             this.channelGroup = channelGroup;
             this.pipelineInjector = pipelineInjector;
+            this.loops = loops;
         }
 
         @Override
@@ -143,7 +148,7 @@ public class InboundConnectionInitiator
             if (WIRETRACE)
                 pipeline.addLast("logger", new LoggingHandler(LogLevel.INFO));
 
-            channel.pipeline().addLast("handshake", new Handler(settings));
+            channel.pipeline().addLast("handshake", new Handler(settings, loops));
         }
     }
 
@@ -165,12 +170,12 @@ public class InboundConnectionInitiator
      * Create a {@link Channel} that listens on the {@code localAddr}. This method will block while trying to bind to the address,
      * but it does not make a remote call.
      */
-    private static ChannelFuture bind(Initializer initializer) throws ConfigurationException
+    private static ChannelFuture bind(Initializer initializer, EventLoopGroup childGroup) throws ConfigurationException
     {
         logger.info("Listening on {}", initializer.settings);
 
         ServerBootstrap bootstrap = initializer.settings.socketFactory
-                                    .newServerBootstrap()
+                                    .newServerBootstrap(childGroup)
                                     .option(ChannelOption.SO_BACKLOG, 1 << 9)
                                     .option(ChannelOption.ALLOCATOR, GlobalBufferPoolAllocator.instance)
                                     .option(ChannelOption.SO_REUSEADDR, true)
@@ -216,7 +221,16 @@ public class InboundConnectionInitiator
     public static ChannelFuture bind(InboundConnectionSettings settings, ChannelGroup channelGroup,
                                      Consumer<ChannelPipeline> pipelineInjector)
     {
-        return bind(new Initializer(settings, channelGroup, pipelineInjector));
+        return bind(new Initializer(settings, channelGroup, pipelineInjector, 0), null);
+    }
+
+    /**
+     * Listen for peers' native-transport loop connections: each is placed on one of {@code loops} by its source port,
+     * and only small-message connections are accepted.
+     */
+    static ChannelFuture bindLoopListener(InboundConnectionSettings settings, ChannelGroup channelGroup, EventExecutor[] loops)
+    {
+        return bind(new Initializer(settings, channelGroup, pipeline -> {}, loops.length), new LoopSteeringGroup(loops));
     }
 
     /**
@@ -283,6 +297,8 @@ public class InboundConnectionInitiator
     static class Handler extends ByteToMessageDecoder
     {
         private final InboundConnectionSettings settings;
+        /** On the loop-connection listener, the number of native-transport loops; otherwise 0. */
+        private final int loops;
 
         private HandshakeProtocol.Initiate initiate;
 
@@ -294,7 +310,13 @@ public class InboundConnectionInitiator
 
         Handler(InboundConnectionSettings settings)
         {
+            this(settings, 0);
+        }
+
+        Handler(InboundConnectionSettings settings, int loops)
+        {
             this.settings = settings;
+            this.loops = loops;
         }
 
         /**
@@ -327,6 +349,15 @@ public class InboundConnectionInitiator
             {
                 logger.warn("peer {} attempted to establish an unencrypted connection (broadcast address {})",
                             ctx.channel().remoteAddress(), initiate.from);
+                failHandshake(ctx);
+                return;
+            }
+
+            // Streaming and large messages would block or hog a loop that also serves clients
+            if (loops > 0 && initiate.type != ConnectionType.SMALL_MESSAGES)
+            {
+                logger.warn("peer {} sent a {} connection to the loop-connection port; refused",
+                            initiate.from, initiate.type);
                 failHandshake(ctx);
                 return;
             }
@@ -512,7 +543,7 @@ public class InboundConnectionInitiator
             frameDecoder.addLastTo(pipeline);
 
             InboundMessageHandler handler =
-                settings.handlers.apply(from).createHandler(frameDecoder, initiate.type, pipeline.channel(), useMessagingVersion);
+                settings.handlers.apply(from).createHandler(frameDecoder, initiate.type, pipeline.channel(), useMessagingVersion, max(1, loops));
 
             logger.info("{} messaging connection established, version = {}, framing = {}, encryption = {}",
                         handler.id(true),

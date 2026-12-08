@@ -225,6 +225,10 @@ public enum CassandraRelevantProperties
      * read replies that loop sends, so sending one costs no hand-off to an internode loop. Other messages, and any
      * read sent while the loop's connection is not established, use the shared connections. Read once at startup. */
     CQL_INTERNODE_LOOP_CONNECTIONS("cassandra.tpc.internode_loop_connections", "false"),
+    /** With {@link #CQL_INTERNODE_LOOP_CONNECTIONS}, the port each node listens on for its peers' loop connections, the
+     * same on every node. A connection's source port names the sending loop, so it is placed on the matching loop here.
+     * Read once at startup. */
+    CQL_INTERNODE_LOOP_PORT("cassandra.tpc.internode_loop_port", "7020"),
     /** Number of native-transport event loops, instead of Netty's default of twice the available processors. 0 keeps
      * the default. Ignored when {@link #CQL_NATIVE_LOOP_CPUS} is set. Read once at startup. */
     CQL_NATIVE_LOOPS("cassandra.tpc.native_loops", "0"),

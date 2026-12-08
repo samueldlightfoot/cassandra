@@ -51,7 +51,10 @@ import org.apache.cassandra.utils.concurrent.AsyncPromise;
 import org.apache.cassandra.utils.concurrent.FutureCombiner;
 import org.apache.cassandra.utils.concurrent.Promise;
 
+import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future; // checkstyle: permit this import
+import io.netty.util.concurrent.GlobalEventExecutor;
+import io.netty.util.concurrent.SucceededFuture;
 
 import static java.util.Collections.synchronizedList;
 import static java.util.concurrent.TimeUnit.MINUTES;
@@ -660,6 +663,7 @@ public class MessagingService extends MessagingServiceMBeanImpl implements Messa
         {
             callbacks.shutdownGracefully();
             List<Future<Void>> closing = new ArrayList<>();
+            closing.add(closeLoopListener());
             for (OutboundConnections pool : channelManagers.values())
                 closing.add(pool.close(true));
 
@@ -684,6 +688,7 @@ public class MessagingService extends MessagingServiceMBeanImpl implements Messa
             List<Future<Void>> closing = new ArrayList<>();
             List<ExecutorService> inboundExecutors = synchronizedList(new ArrayList<ExecutorService>());
             closing.add(inboundSockets.close(inboundExecutors::add));
+            closing.add(closeLoopListener());
             for (OutboundConnections pool : channelManagers.values())
                 closing.add(pool.close(false));
 
@@ -728,6 +733,41 @@ public class MessagingService extends MessagingServiceMBeanImpl implements Messa
     {
         socketFactory.shutdownNow();
         socketFactory.awaitTerminationUntil(deadlineNanos);
+    }
+
+    /** Accepts peers' native-transport loop connections while the loops run; null otherwise. */
+    private volatile LoopListener loopListener;
+
+    /** Accept peers' connections for {@code loops}, each placed on the loop its source port names. */
+    public synchronized void openLoopListener(EventExecutor[] loops)
+    {
+        if (loopListener == null)
+            loopListener = LoopListener.open(new InboundConnectionSettings().withHandlers(this::getInbound)
+                                                                             .withSocketFactory(socketFactory)
+                                                                             .withBindAddress(FBUtilities.getLocalAddressAndPort())
+                                                                             .withDefaults(),
+                                             loops);
+    }
+
+    /** Stop accepting loop connections and close those accepted, waiting up to {@code timeout}. */
+    public void closeLoopListener(long timeout, TimeUnit units)
+    {
+        Future<Void> closing = closeLoopListener();
+        try
+        {
+            closing.get(timeout, units);
+        }
+        catch (Throwable t)
+        {
+            logger.warn("Closing the loop-connection listener did not finish cleanly", t);
+        }
+    }
+
+    private synchronized Future<Void> closeLoopListener()
+    {
+        LoopListener listener = loopListener;
+        loopListener = null;
+        return listener == null ? new SucceededFuture<>(GlobalEventExecutor.INSTANCE, null) : listener.close();
     }
 
     /**

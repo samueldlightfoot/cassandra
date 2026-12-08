@@ -210,9 +210,10 @@ public final class SocketFactory
         return bootstrap;
     }
 
-    ServerBootstrap newServerBootstrap()
+    /** @param childGroup the loops to serve accepted channels, or null for the internode loops */
+    ServerBootstrap newServerBootstrap(EventLoopGroup childGroup)
     {
-        return new ServerBootstrap().group(acceptGroup, defaultGroup).channelFactory(provider.serverChannelFactory());
+        return new ServerBootstrap().group(acceptGroup, childGroup != null ? childGroup : defaultGroup).channelFactory(provider.serverChannelFactory());
     }
 
     /**

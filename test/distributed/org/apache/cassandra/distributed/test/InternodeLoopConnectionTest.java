@@ -20,7 +20,11 @@ package org.apache.cassandra.distributed.test;
 
 import java.net.InetSocketAddress;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.datastax.driver.core.ConsistencyLevel;
 import com.datastax.driver.core.PreparedStatement;
@@ -36,6 +40,9 @@ import org.junit.runners.MethodSorters;
 
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.net.OutboundConnections;
+import org.apache.cassandra.net.ReplicaReadLoopRouter;
+import org.apache.cassandra.net.ResponseLoopRouter;
+import org.apache.cassandra.transport.TlsTestUtils;
 
 import jdk.jfr.consumer.RecordedEvent;
 
@@ -53,8 +60,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Native-transport loops sending reads and read replies on their own internode connections, over real Netty: the
- * coordinator's loop sends READ_REQ and the replica's loop sends READ_RSP.
+ * Native-transport loops owning their internode connections, over real Netty with internode TLS. The coordinator's
+ * loop i sends READ_REQ on its own connection; the replica reads it on its loop i, runs the read there and replies on
+ * its own loop-i connection, which arrives on the coordinator's loop i: no hand-off between threads.
  */
 // The restart flushes node 3's data to sstables its loops would give up reading uncached, so it runs last
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -81,7 +89,8 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
 
         cluster = init(Cluster.build(3)
                               .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
-                                                .set("dynamic_snitch", false))
+                                                .set("dynamic_snitch", false)
+                                                .set("server_encryption_options", encryption()))
                               .start());
         // Every request goes to node 1, so it sends the reads and nodes 2 and 3 send the replies
         driver = com.datastax.driver.core.Cluster.builder()
@@ -122,33 +131,81 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
         }
     }
 
+    private static HashMap<String, Object> encryption()
+    {
+        HashMap<String, Object> encryption = new HashMap<>();
+        encryption.put("optional", "false");
+        encryption.put("internode_encryption", "all");
+        encryption.put("keystore", TlsTestUtils.SERVER_KEYSTORE_PATH);
+        encryption.put("keystore_password", TlsTestUtils.SERVER_KEYSTORE_PASSWORD);
+        encryption.put("truststore", TlsTestUtils.SERVER_TRUSTSTORE_PATH);
+        encryption.put("truststore_password", TlsTestUtils.SERVER_TRUSTSTORE_PASSWORD);
+        return encryption;
+    }
+
     @Test
-    public void readsAndRepliesTravelOnTheirLoopsConnections() throws Throwable
+    public void aReadCrossesNoThreads() throws Throwable
     {
         awaitLoopConnections();
 
-        long[] before = loopCounts();
+        long[] before = counts();
         List<RecordedEvent> blocked = EventLoopBlockingDetector.onClientLoops(this::readAll);
-        long[] after = loopCounts();
+        long[] after = counts();
+        long sends = after[0] - before[0], fallbacks = after[1] - before[1], steerMisses = after[2] - before[2];
+        long responses = after[3] - before[3], onOwnLoop = after[4] - before[4];
+        long replicaReads = after[5] - before[5], onArrivalLoop = after[6] - before[6];
 
-        assertTrue("each read sends a request and gets a reply on loop connections: " + (after[0] - before[0]),
-                   after[0] - before[0] >= 2 * READS);
-        assertEquals("established loop connections are always used", 0, after[1] - before[1]);
+        String all = String.format("sends %d, fallbacks %d, steer misses %d, responses %d (own loop %d), replica reads %d (arrival loop %d)",
+                                   sends, fallbacks, steerMisses, responses, onOwnLoop, replicaReads, onArrivalLoop);
+        assertTrue("each read sends a request and a reply on loop connections: " + all, sends >= 2 * READS);
+        assertEquals("established loop connections are always used", 0, fallbacks);
+        assertEquals(0, steerMisses);
+        assertTrue("replies reach the coordinator's loops: " + responses, responses >= READS);
+        assertEquals("every reply arrives on the loop that sent its request", responses, onOwnLoop);
+        assertTrue("replica reads run on the loops: " + replicaReads, replicaReads >= READS);
+        assertEquals("every replica read runs on the loop it arrived on", replicaReads, onArrivalLoop);
         assertEquals("an event loop blocked: " + blocked, 0, blocked.size());
     }
 
     @Test
-    public void readsSurviveAPeerRestart() throws Throwable
+    public void readsNeverFailWhileAPeerRestarts() throws Throwable
     {
         awaitLoopConnections();
-
         cluster.get(3).shutdown().get();
-        readAll();
-        cluster.get(3).startup();
-        readAll();
 
-        // The restarted peer's loops connect again and are used again
-        awaitLoopConnections();
+        // Node 3 accepts on its storage port before its loop port opens: reads must use the shared connections meanwhile
+        AtomicBoolean stop = new AtomicBoolean();
+        AtomicInteger reads = new AtomicInteger(), failures = new AtomicInteger();
+        AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            while (!stop.get())
+            {
+                int k = reads.getAndIncrement() % READS;
+                try
+                {
+                    assertEquals(k * 100, session.execute(select.bind(k).setConsistencyLevel(ConsistencyLevel.QUORUM)).one().getInt(0));
+                }
+                catch (Throwable t)
+                {
+                    failures.incrementAndGet();
+                    firstFailure.compareAndSet(null, t);
+                }
+            }
+        });
+        reader.start();
+        try
+        {
+            cluster.get(3).startup();
+            // The restarted peer's loops connect again and are used again
+            awaitLoopConnections();
+        }
+        finally
+        {
+            stop.set(true);
+            reader.join();
+        }
+        assertEquals("reads failed while the peer restarted, first: " + firstFailure.get(), 0, failures.get());
+        assertTrue(reads.get() > READS);
     }
 
     private void readAll()
@@ -162,9 +219,9 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
     {
         for (int pass = 0; pass < 20; pass++)
         {
-            long fallbacks = loopCounts()[1];
+            long fallbacks = counts()[1];
             readAll();
-            if (loopCounts()[1] == fallbacks)
+            if (counts()[1] == fallbacks)
                 return;
             // A failed connect waits a second before the next try
             Thread.sleep(1100);
@@ -172,18 +229,26 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
         throw new AssertionError("loop connections never all established");
     }
 
-    /** Loop-connection sends and fallbacks, summed over the nodes. */
-    private static long[] loopCounts()
+    /**
+     * Summed over the nodes: loop-connection sends, fallbacks and steer misses; routed responses and those on their own
+     * loop; replica reads on the loops and those on their arrival loop.
+     */
+    private static long[] counts()
     {
-        long[] sum = new long[2];
+        long[] sum = new long[7];
         for (int node = 1; node <= 3; node++)
         {
             long[] v = cluster.get(node).callOnInstance(() -> new long[]{
                 OutboundConnections.loopSendCount(),
-                OutboundConnections.loopFallbackCount()
+                OutboundConnections.loopFallbackCount(),
+                OutboundConnections.loopSteerMissCount(),
+                ResponseLoopRouter.routedCount(),
+                ResponseLoopRouter.ownLoopCount(),
+                ReplicaReadLoopRouter.routedCount(),
+                ReplicaReadLoopRouter.arrivalLoopCount()
             });
-            sum[0] += v[0];
-            sum[1] += v[1];
+            for (int i = 0; i < sum.length; i++)
+                sum[i] += v[i];
         }
         return sum;
     }
