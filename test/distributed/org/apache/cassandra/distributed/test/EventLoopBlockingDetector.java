@@ -51,7 +51,7 @@ final class EventLoopBlockingDetector
 
     /**
      * Runs {@code body} under JFR and returns blocking events on client event loop threads, except the loop's own
-     * non-blocking reads of its sockets and class loading's jar reads. Warm the path up first, so other first-use
+     * non-blocking reads of its sockets, class loading's jar reads, and the selector's wake-up lock. Warm the path up first, so other first-use
      * work stays out of the recording.
      */
     static List<RecordedEvent> onClientLoops(Body body) throws Throwable
@@ -76,6 +76,8 @@ final class EventLoopBlockingDetector
                     continue;
                 if (event.getEventType().getName().equals("jdk.FileRead") && event.getString("path").endsWith(".jar"))
                     continue;
+                if (event.getEventType().getName().equals("jdk.JavaMonitorEnter") && isSelectorWakeup(event))
+                    continue;
                 blocked.add(event);
             }
             return blocked;
@@ -84,6 +86,15 @@ final class EventLoopBlockingDetector
         {
             Files.deleteIfExists(file);
         }
+    }
+
+    /** The JDK selector's own wake-up lock: another thread waking the loop as it clears the last wake-up. */
+    private static boolean isSelectorWakeup(RecordedEvent event)
+    {
+        return event.getStackTrace() != null
+               && event.getStackTrace().getFrames().stream()
+                       .anyMatch(f -> f.getMethod().getType().getName().startsWith("sun.nio.ch.")
+                                      && f.getMethod().getName().equals("clearInterrupt"));
     }
 
     private static boolean isNettyNioRead(RecordedEvent event)
