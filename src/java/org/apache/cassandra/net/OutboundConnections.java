@@ -95,6 +95,15 @@ public class OutboundConnections
     private static final Counter loopSends = Metrics.counter(FACTORY.createMetricName("LoopConnectionSends"));
     /** Reads and read replies sent from a loop on the shared connections: the loop's connection was not established. */
     private static final Counter loopFallbacks = Metrics.counter(FACTORY.createMetricName("LoopConnectionFallbacks"));
+    /**
+     * Flushes, and messages in them, on loop connections and on the shared small-message connections. Messages per
+     * flush shows how much batching one connection per loop gives up: each flush is a frame, a write, and a read on
+     * the peer.
+     */
+    private static final Counter loopFlushes = Metrics.counter(FACTORY.createMetricName("LoopConnectionFlushes"));
+    private static final Counter loopFlushedMessages = Metrics.counter(FACTORY.createMetricName("LoopConnectionFlushedMessages"));
+    private static final Counter smallFlushes = Metrics.counter(FACTORY.createMetricName("SmallConnectionFlushes"));
+    private static final Counter smallFlushedMessages = Metrics.counter(FACTORY.createMetricName("SmallConnectionFlushedMessages"));
     /** Loop connection attempts made from an unsteered source port, after steered ports repeatedly failed to bind. */
     private static final Counter loopSteerMisses = Metrics.counter(FACTORY.createMetricName("LoopConnectionSteerMisses"));
 
@@ -402,6 +411,26 @@ public class OutboundConnections
     static void recordSteerMiss()
     {
         loopSteerMisses.inc();
+    }
+
+    static void recordFlush(boolean loopConnection, ConnectionType type, int messages)
+    {
+        if (loopConnection)
+        {
+            loopFlushes.inc();
+            loopFlushedMessages.inc(messages);
+        }
+        else if (type == SMALL_MESSAGES)
+        {
+            smallFlushes.inc();
+            smallFlushedMessages.inc(messages);
+        }
+    }
+
+    /** @return flushes and flushed messages on loop connections, then on the shared small-message connections */
+    public static long[] flushCounts()
+    {
+        return new long[]{ loopFlushes.getCount(), loopFlushedMessages.getCount(), smallFlushes.getCount(), smallFlushedMessages.getCount() };
     }
 
     @VisibleForTesting

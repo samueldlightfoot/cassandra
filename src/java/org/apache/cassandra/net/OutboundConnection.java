@@ -872,6 +872,7 @@ public class OutboundConnection
 
                 sending.finish();
                 debug.onSendSmallFrame(sendingCount, sendingBytes);
+                OutboundConnections.recordFlush(loopIndex >= 0, type, sendingCount);
                 ChannelFuture flushResult = AsyncChannelPromise.writeAndFlush(established.channel, sending);
                 sending = null;
 

@@ -154,6 +154,7 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
         long sends = after[0] - before[0], fallbacks = after[1] - before[1], steerMisses = after[2] - before[2];
         long responses = after[3] - before[3], onOwnLoop = after[4] - before[4];
         long replicaReads = after[5] - before[5], onArrivalLoop = after[6] - before[6];
+        long flushes = after[7] - before[7], flushedMessages = after[8] - before[8];
 
         String all = String.format("sends %d, fallbacks %d, steer misses %d, responses %d (own loop %d), replica reads %d (arrival loop %d)",
                                    sends, fallbacks, steerMisses, responses, onOwnLoop, replicaReads, onArrivalLoop);
@@ -164,6 +165,8 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
         assertEquals("every reply arrives on the loop that sent its request", responses, onOwnLoop);
         assertTrue("replica reads run on the loops: " + replicaReads, replicaReads >= READS);
         assertEquals("every replica read runs on the loop it arrived on", replicaReads, onArrivalLoop);
+        assertEquals("every message sent on a loop connection is flushed and counted", sends, flushedMessages);
+        assertTrue("flushes: " + flushes, flushes > 0 && flushes <= flushedMessages);
         assertEquals("an event loop blocked: " + blocked, 0, blocked.size());
     }
 
@@ -231,11 +234,11 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
 
     /**
      * Summed over the nodes: loop-connection sends, fallbacks and steer misses; routed responses and those on their own
-     * loop; replica reads on the loops and those on their arrival loop.
+     * loop; replica reads on the loops and those on their arrival loop; loop-connection flushes and messages flushed.
      */
     private static long[] counts()
     {
-        long[] sum = new long[7];
+        long[] sum = new long[9];
         for (int node = 1; node <= 3; node++)
         {
             long[] v = cluster.get(node).callOnInstance(() -> new long[]{
@@ -245,7 +248,9 @@ public class InternodeLoopConnectionTest extends TestBaseImpl
                 ResponseLoopRouter.routedCount(),
                 ResponseLoopRouter.ownLoopCount(),
                 ReplicaReadLoopRouter.routedCount(),
-                ReplicaReadLoopRouter.arrivalLoopCount()
+                ReplicaReadLoopRouter.arrivalLoopCount(),
+                OutboundConnections.flushCounts()[0],
+                OutboundConnections.flushCounts()[1]
             });
             for (int i = 0; i < sum.length; i++)
                 sum[i] += v[i];
