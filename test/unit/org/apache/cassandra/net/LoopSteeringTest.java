@@ -21,6 +21,8 @@ package org.apache.cassandra.net;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -38,7 +40,13 @@ import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
 import io.netty.channel.EventLoop;
+import io.netty.channel.EventLoopGroup;
+import io.netty.channel.ServerChannel;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.channel.epoll.Epoll;
+import io.netty.channel.epoll.EpollEventLoopGroup;
+import io.netty.channel.epoll.EpollServerSocketChannel;
+import io.netty.channel.epoll.EpollSocketChannel;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
@@ -52,10 +60,45 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-/** A loop connection's source port names the sending loop, and the listener places the channel on that loop. */
+/**
+ * A loop connection's source port names the sending loop, and the listener places the channel on that loop. Socket
+ * tests run on every transport available: NIO everywhere, and epoll, which production uses, on Linux.
+ */
 public class LoopSteeringTest
 {
     private static final InetAddress LOCALHOST = InetAddress.getLoopbackAddress();
+
+    private enum Transport
+    {
+        NIO(NioServerSocketChannel.class, NioSocketChannel.class),
+        EPOLL(EpollServerSocketChannel.class, EpollSocketChannel.class);
+
+        final Class<? extends ServerChannel> server;
+        final Class<? extends Channel> client;
+
+        Transport(Class<? extends ServerChannel> server, Class<? extends Channel> client)
+        {
+            this.server = server;
+            this.client = client;
+        }
+
+        EventLoopGroup group(int threads)
+        {
+            return this == NIO ? new NioEventLoopGroup(threads) : new EpollEventLoopGroup(threads);
+        }
+
+        static List<Transport> available()
+        {
+            // Without this, a Linux run that lost epoll would test only NIO and still pass
+            if (FBUtilities.isLinux)
+                assertTrue("epoll must be available on Linux", Epoll.isAvailable());
+            List<Transport> available = new ArrayList<>();
+            available.add(NIO);
+            if (Epoll.isAvailable())
+                available.add(EPOLL);
+            return available;
+        }
+    }
 
     @BeforeClass
     public static void before()
@@ -83,7 +126,13 @@ public class LoopSteeringTest
     @Test
     public void anAcceptedChannelRegistersOnTheLoopItsSourcePortNames() throws Exception
     {
-        NioEventLoopGroup acceptor = new NioEventLoopGroup(1), loopGroup = new NioEventLoopGroup(3), clients = new NioEventLoopGroup(1);
+        for (Transport transport : Transport.available())
+            anAcceptedChannelRegistersOnTheLoopItsSourcePortNames(transport);
+    }
+
+    private static void anAcceptedChannelRegistersOnTheLoopItsSourcePortNames(Transport transport) throws Exception
+    {
+        EventLoopGroup acceptor = transport.group(1), loopGroup = transport.group(3), clients = transport.group(1);
         try
         {
             EventExecutor[] loops = new EventExecutor[3];
@@ -93,7 +142,7 @@ public class LoopSteeringTest
 
             Map<Integer, EventLoop> landed = new ConcurrentHashMap<>();
             Channel server = new ServerBootstrap().group(acceptor, new LoopSteeringGroup(loops))
-                                                  .channel(NioServerSocketChannel.class)
+                                                  .channel(transport.server)
                                                   .childHandler(new ChannelInitializer<SocketChannel>()
                                                   {
                                                       protected void initChannel(SocketChannel channel)
@@ -105,11 +154,11 @@ public class LoopSteeringTest
 
             for (int index = 0; index < loops.length; index++)
             {
-                int port = connectFrom(clients, index, loops.length, server);
+                int port = connectFrom(transport, clients, index, loops.length, server);
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (!landed.containsKey(port) && System.nanoTime() < deadline)
                     Thread.sleep(10);
-                assertSame("connection from loop " + index, loops[index], landed.get(port));
+                assertSame(transport + " connection from loop " + index, loops[index], landed.get(port));
             }
             server.close().sync();
         }
@@ -122,13 +171,13 @@ public class LoopSteeringTest
     }
 
     /** @return the source port of a new connection that names loop {@code index}, retrying if a port is taken */
-    private static int connectFrom(NioEventLoopGroup clients, int index, int count, Channel server) throws InterruptedException
+    private static int connectFrom(Transport transport, EventLoopGroup clients, int index, int count, Channel server) throws InterruptedException
     {
         for (int attempt = 0; ; attempt++)
         {
             int port = LoopSteeringGroup.steeredPort(index, count);
             ChannelFuture connected = new Bootstrap().group(clients)
-                                                     .channel(NioSocketChannel.class)
+                                                     .channel(transport.client)
                                                      .handler(new ChannelInboundHandlerAdapter())
                                                      .localAddress(LOCALHOST, port)
                                                      .connect(server.localAddress())
@@ -143,18 +192,24 @@ public class LoopSteeringTest
     @Test
     public void aTakenSourcePortIsABindFailure() throws Exception
     {
-        NioEventLoopGroup clients = new NioEventLoopGroup(1);
+        for (Transport transport : Transport.available())
+            aTakenSourcePortIsABindFailure(transport);
+    }
+
+    private static void aTakenSourcePortIsABindFailure(Transport transport) throws Exception
+    {
+        EventLoopGroup clients = transport.group(1);
         try (ServerSocket taken = new ServerSocket(0, 1, LOCALHOST);
              ServerSocket target = new ServerSocket(0, 1, LOCALHOST))
         {
             ChannelFuture connected = new Bootstrap().group(clients)
-                                                     .channel(NioSocketChannel.class)
+                                                     .channel(transport.client)
                                                      .handler(new ChannelInboundHandlerAdapter())
                                                      .localAddress(LOCALHOST, taken.getLocalPort())
                                                      .connect(new InetSocketAddress(LOCALHOST, target.getLocalPort()))
                                                      .await();
-            assertFalse(connected.isSuccess());
-            assertTrue(String.valueOf(connected.cause()), OutboundConnection.isBindFailure(connected.cause()));
+            assertFalse(transport + " connected from a taken port", connected.isSuccess());
+            assertTrue(transport + ": " + connected.cause(), OutboundConnection.isBindFailure(connected.cause()));
         }
         finally
         {

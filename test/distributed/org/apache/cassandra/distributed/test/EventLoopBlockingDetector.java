@@ -36,8 +36,10 @@ import jdk.jfr.consumer.RecordingFile;
  */
 final class EventLoopBlockingDetector
 {
-    /** Netty's default name for the native-transport worker loops; internode loops are named Messaging-EventLoop. */
+    /** Netty's default name for the NIO native-transport worker loops; internode loops are named Messaging-EventLoop. */
     static final String CLIENT_LOOP_PREFIX = "nioEventLoopGroup-";
+    /** The epoll transport's name for the same loops, used on Linux. */
+    private static final String EPOLL_CLIENT_LOOP_PREFIX = "epollEventLoopGroup-";
 
     private static final String[] EVENTS = { "jdk.ThreadPark", "jdk.JavaMonitorEnter", "jdk.JavaMonitorWait",
                                              "jdk.ThreadSleep", "jdk.FileRead", "jdk.SocketRead" };
@@ -56,6 +58,10 @@ final class EventLoopBlockingDetector
      */
     static List<RecordedEvent> onClientLoops(Body body) throws Throwable
     {
+        // Matching no thread would report no blocking without checking anything
+        if (Thread.getAllStackTraces().keySet().stream().noneMatch(t -> isClientLoop(t.getName())))
+            throw new AssertionError("no native-transport event loop threads are running: nothing to check");
+
         Path file = Files.createTempFile("event-loop-blocking", ".jfr");
         try (Recording recording = new Recording())
         {
@@ -70,7 +76,7 @@ final class EventLoopBlockingDetector
             for (RecordedEvent event : RecordingFile.readAllEvents(file))
             {
                 RecordedThread thread = event.getThread();
-                if (thread == null || thread.getJavaName() == null || !thread.getJavaName().startsWith(CLIENT_LOOP_PREFIX))
+                if (thread == null || !isClientLoop(thread.getJavaName()))
                     continue;
                 if (event.getEventType().getName().equals("jdk.SocketRead") && isNettyNioRead(event))
                     continue;
@@ -86,6 +92,11 @@ final class EventLoopBlockingDetector
         {
             Files.deleteIfExists(file);
         }
+    }
+
+    private static boolean isClientLoop(String threadName)
+    {
+        return threadName != null && (threadName.startsWith(CLIENT_LOOP_PREFIX) || threadName.startsWith(EPOLL_CLIENT_LOOP_PREFIX));
     }
 
     /** The JDK selector's own wake-up lock: another thread waking the loop as it clears the last wake-up. */
