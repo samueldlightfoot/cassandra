@@ -944,6 +944,45 @@ public class SSTablesIteratedTest extends CQLTester
     }
 
     @Test
+    public void testNamesQueryNarrowsAcrossSSTables() throws Throwable
+    {
+        createTable("CREATE TABLE %s (pk int, c int, v int, PRIMARY KEY(pk, c))");
+
+        execute("INSERT INTO %s (pk, c, v) VALUES (?, ?, ?) USING TIMESTAMP 1000", 1, 1, 1);
+        execute("INSERT INTO %s (pk, c, v) VALUES (?, ?, ?) USING TIMESTAMP 1000", 1, 2, 1);
+        execute("INSERT INTO %s (pk, c, v) VALUES (?, ?, ?) USING TIMESTAMP 1000", 1, 3, 1);
+        flush();
+        execute("INSERT INTO %s (pk, c, v) VALUES (?, ?, ?) USING TIMESTAMP 2000", 1, 2, 2);
+        flush();
+        execute("INSERT INTO %s (pk, c, v) VALUES (?, ?, ?) USING TIMESTAMP 3000", 1, 3, 3);
+        flush();
+
+        // c = 3 is complete after the newest sstable and c = 2 after the next, leaving only c = 1 for the oldest
+        executeAndCheck("SELECT c, v FROM %s WHERE pk = 1 AND c IN (1, 2, 3)", 3, row(1, 1), row(2, 2), row(3, 3));
+        executeAndCheck("SELECT c, v FROM %s WHERE pk = 1 AND c IN (1, 2, 3) ORDER BY c DESC", 3, row(3, 3), row(2, 2), row(1, 1));
+        executeAndCheck("SELECT c, v FROM %s WHERE pk = 1 AND c IN (2, 3)", 2, row(2, 2), row(3, 3));
+        executeAndCheck("SELECT c, v FROM %s WHERE pk = 1 AND c = 1", 1, row(1, 1));
+    }
+
+    @Test
+    public void testNamesQueryWithoutClusteringAcrossSSTables() throws Throwable
+    {
+        createTable("CREATE TABLE %s (pk int PRIMARY KEY, v int)");
+
+        execute("INSERT INTO %s (pk, v) VALUES (?, ?) USING TIMESTAMP 1000", 1, 1);
+        execute("INSERT INTO %s (pk, v) VALUES (?, ?) USING TIMESTAMP 1000", 2, 1);
+        flush();
+        execute("INSERT INTO %s (pk, v) VALUES (?, ?) USING TIMESTAMP 2000", 1, 2);
+        flush();
+        execute("INSERT INTO %s (pk, v) VALUES (?, ?) USING TIMESTAMP 3000", 3, 3);
+        flush();
+
+        executeAndCheck("SELECT v FROM %s WHERE pk = 1", 1, row(2));
+        executeAndCheck("SELECT v FROM %s WHERE pk = 2", 1, row(1));
+        executeAndCheck("SELECT v FROM %s WHERE pk = 4", 0);
+    }
+
+    @Test
     public void testNonCompactTableWithStaticColumnValueMissing() throws Throwable
     {
         createTable("CREATE TABLE %s (pk int, c int, s int static, v int, PRIMARY KEY(pk, c))");

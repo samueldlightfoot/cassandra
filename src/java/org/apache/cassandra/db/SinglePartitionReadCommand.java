@@ -952,15 +952,16 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
 
     private UnfilteredRowIterator makeRowIterator(ColumnFamilyStore cfs,
                                                   SSTableReader sstable,
-                                                  ClusteringIndexNamesFilter clusteringIndexFilter,
+                                                  Slices slices,
+                                                  boolean reversed,
                                                   SSTableReadsListener listener)
     {
         return StorageHook.instance.makeRowIterator(cfs,
                                                     sstable,
                                                     partitionKey(),
-                                                    clusteringIndexFilter.getSlices(cfs.metadata()),
+                                                    slices,
                                                     columnFilter(),
-                                                    clusteringIndexFilter.isReversed(),
+                                                    reversed,
                                                     listener);
     }
 
@@ -1009,12 +1010,9 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
 
     private boolean queriesMulticellType()
     {
-        for (ColumnMetadata column : columnFilter().queriedColumns())
-        {
-            if (column.type.isMultiCell())
-                return true;
-        }
-        return false;
+        // A regular or static column is complex exactly when its type is multi-cell
+        RegularAndStaticColumns queried = columnFilter().queriedColumns();
+        return queried.statics.hasComplex() || queried.regulars.hasComplex();
     }
 
     /**
@@ -1030,11 +1028,12 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
     {
         ImmutableBTreePartition result = null;
         SSTableReadMetricsCollector metricsCollector = new SSTableReadMetricsCollector();
+        Slices slices = filter.getSlices(metadata());
 
         Tracing.trace("Merging memtable contents");
         for (Memtable memtable : view.memtables)
         {
-            try (UnfilteredRowIterator iter = memtable.rowIterator(partitionKey, filter.getSlices(metadata()), columnFilter(), isReversed(), metricsCollector))
+            try (UnfilteredRowIterator iter = memtable.rowIterator(partitionKey, slices, columnFilter(), isReversed(), metricsCollector))
             {
                 if (iter == null)
                     continue;
@@ -1061,10 +1060,16 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
                 break;
 
             long currentMaxTs = sstable.getMaxTimestamp();
-            filter = reduceFilter(filter, result, currentMaxTs);
+            ClusteringIndexNamesFilter reduced = reduceFilter(filter, result, currentMaxTs);
 
-            if (filter == null)
+            if (reduced == null)
                 break;
+
+            if (reduced != filter)
+            {
+                filter = reduced;
+                slices = filter.getSlices(metadata());
+            }
 
             boolean intersects = intersects(sstable);
             boolean hasRequiredStatics = hasRequiredStatics(sstable);
@@ -1110,7 +1115,7 @@ public class SinglePartitionReadCommand extends ReadCommand implements SinglePar
                 continue;
             }
 
-            try (UnfilteredRowIterator iter = makeRowIterator(cfs, sstable, filter, metricsCollector))
+            try (UnfilteredRowIterator iter = makeRowIterator(cfs, sstable, slices, filter.isReversed(), metricsCollector))
             {
                 if (iter.isEmpty())
                     continue;

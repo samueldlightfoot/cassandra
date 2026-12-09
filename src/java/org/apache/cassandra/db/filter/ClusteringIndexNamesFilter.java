@@ -149,6 +149,10 @@ public class ClusteringIndexNamesFilter extends AbstractClusteringIndexFilter
 
     public boolean intersects(ClusteringComparator comparator, Slice slice)
     {
+        // Avoids the iterator for single-row lookups, which include every table without clustering columns
+        if (clusterings.size() == 1)
+            return slice.includes(comparator, clusterings.first());
+
         for (Clustering<?> clustering : clusterings)
         {
             if (slice.includes(comparator, clustering))
