@@ -18,10 +18,12 @@
 package org.apache.cassandra.io.sstable.keycache;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -30,10 +32,13 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 
 import org.assertj.core.api.Assertions;
 import org.hamcrest.Matchers;
 import org.junit.AfterClass;
+import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -55,6 +60,7 @@ import org.apache.cassandra.db.compaction.OperationType;
 import org.apache.cassandra.db.lifecycle.LifecycleTransaction;
 import org.apache.cassandra.exceptions.ConfigurationException;
 import org.apache.cassandra.io.sstable.AbstractRowIndexEntry;
+import org.apache.cassandra.io.sstable.Descriptor;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
 import org.apache.cassandra.io.sstable.format.big.BigTableReader;
 import org.apache.cassandra.io.sstable.format.big.RowIndexEntry;
@@ -359,6 +365,55 @@ public class KeyCacheTest
         Util.getAll(Util.cmd(cfs, "key2").build());
 
         assertKeyCacheSize( DatabaseDescriptor.shouldInvalidateKeycacheOnSSTableDeletion() ? 2 : 4, KEYSPACE1, cf);
+    }
+
+    @Test
+    public void testKeyCacheMigrationAcrossOverlappingSSTables() throws ExecutionException, InterruptedException
+    {
+        Assume.assumeTrue(sstableImplCachesKeys);
+        CompactionManager.instance.disableAutoCompaction();
+
+        String cf = COLUMN_FAMILY10;
+        ColumnFamilyStore cfs = Keyspace.open(KEYSPACE1).getColumnFamilyStore(cf);
+        CacheService.instance.invalidateKeyCache();
+
+        for (int start = 0; start <= 10; start += 5)
+        {
+            for (int i = start; i < start + 10; i++)
+                new RowUpdateBuilder(cfs.metadata(), 0, "key" + i).clustering("1").build().applyUnsafe();
+            Util.flush(cfs);
+        }
+        Set<SSTableReader> inputs = cfs.getLiveSSTables();
+        assertEquals(3, inputs.size());
+
+        // key7 and key12 each live in two inputs
+        Set<String> readKeys = ImmutableSet.of("key0", "key7", "key12", "key18");
+        for (String key : readKeys)
+            Util.getAll(Util.cmd(cfs, key).build());
+
+        Set<String> cachedInInputs = new HashSet<>();
+        for (SSTableReader input : inputs)
+            cachedInInputs.addAll(cachedKeys(input.descriptor));
+        assertEquals(readKeys, cachedInInputs);
+
+        try (Refs<SSTableReader> refs = Refs.tryRef(inputs))
+        {
+            Util.compactAll(cfs, Integer.MAX_VALUE).get();
+            SSTableReader output = Iterables.getOnlyElement(cfs.getLiveSSTables());
+            assertEquals(readKeys, cachedKeys(output.descriptor));
+        }
+    }
+
+    private static Set<String> cachedKeys(Descriptor descriptor)
+    {
+        Set<String> keys = new HashSet<>();
+        for (Iterator<KeyCacheKey> iter = CacheService.instance.keyCache.keyIterator(); iter.hasNext();)
+        {
+            KeyCacheKey k = iter.next();
+            if (k.desc.equals(descriptor))
+                keys.add(new String(k.key, StandardCharsets.UTF_8));
+        }
+        return keys;
     }
 
     @Test

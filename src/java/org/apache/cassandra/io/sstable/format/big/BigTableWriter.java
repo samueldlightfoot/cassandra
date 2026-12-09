@@ -29,6 +29,7 @@ import com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.cache.KeyCacheKey;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.DecoratedKey;
 import org.apache.cassandra.db.DeletionTime;
@@ -43,6 +44,7 @@ import org.apache.cassandra.io.sstable.SSTable;
 import org.apache.cassandra.io.sstable.format.DataComponent;
 import org.apache.cassandra.io.sstable.format.IndexComponent;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
+import org.apache.cassandra.io.sstable.format.SSTableReaderWithFilter;
 import org.apache.cassandra.io.sstable.format.SortedTableWriter;
 import org.apache.cassandra.io.sstable.format.big.BigFormat.Components;
 import org.apache.cassandra.io.sstable.indexsummary.IndexSummary;
@@ -113,9 +115,24 @@ public class BigTableWriter extends SortedTableWriter<BigFormatPartitionWriter, 
 
         if (shouldMigrateKeyCache)
         {
+            byte[] keyBytes = null;
             for (SSTableReader reader : txn.originals())
             {
-                if (reader instanceof KeyCacheSupport<?> && ((KeyCacheSupport<?>) reader).getCachedPosition(key, false) != null)
+                if (!(reader instanceof KeyCacheSupport<?>))
+                    continue;
+
+                KeyCacheSupport<?> keyCacheSupport = (KeyCacheSupport<?>) reader;
+                if (!keyCacheSupport.getKeyCache().isEnabled())
+                    continue;
+
+                // Safe skip: a reader caches only keys it contains, and its filter has no false negatives.
+                if (reader instanceof SSTableReaderWithFilter && !((SSTableReaderWithFilter) reader).isPresentInFilter(key))
+                    continue;
+
+                if (keyBytes == null)
+                    keyBytes = ByteBufferUtil.getArray(key.getKey());
+
+                if (keyCacheSupport.getCachedPosition(new KeyCacheKey(reader.metadata(), reader.descriptor, keyBytes), false) != null)
                 {
                     cachedKeys.put(key, entry);
                     break;

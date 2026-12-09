@@ -61,7 +61,7 @@ public abstract class SSTableReaderWithFilter extends SSTableReader
         return b;
     }
 
-    protected boolean isPresentInFilter(IFilter.FilterKey key)
+    public boolean isPresentInFilter(IFilter.FilterKey key)
     {
         return filter.isPresent(key);
     }

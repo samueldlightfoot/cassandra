@@ -44,6 +44,17 @@ public class KeyCacheKey extends CacheKey
         assert this.key != null;
     }
 
+    /**
+     * Takes ownership of {@code key} without copying; the caller must not modify it afterwards.
+     */
+    public KeyCacheKey(TableMetadata tableMetadata, Descriptor desc, byte[] key)
+    {
+        super(tableMetadata);
+        this.desc = desc;
+        this.key = key;
+        assert this.key != null;
+    }
+
     private KeyCacheKey() // Only for EMPTY_SIZE
     {
         super(null, null);
