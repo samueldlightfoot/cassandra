@@ -61,16 +61,23 @@ import org.apache.cassandra.cql3.QueryHandler.Prepared;
 import org.apache.cassandra.cql3.QueryProcessor;
 import org.apache.cassandra.cql3.UntypedResultSet;
 import org.apache.cassandra.cql3.statements.schema.CreateTableStatement;
+import org.apache.cassandra.db.ReadCommand.PotentialTxnConflicts;
 import org.apache.cassandra.db.commitlog.CommitLogPosition;
 import org.apache.cassandra.db.compaction.CompactionHistoryTabularData;
+import org.apache.cassandra.db.filter.ClusteringIndexNamesFilter;
+import org.apache.cassandra.db.filter.ColumnFilter;
+import org.apache.cassandra.db.filter.DataLimits;
+import org.apache.cassandra.db.filter.RowFilter;
 import org.apache.cassandra.db.marshal.BytesType;
 import org.apache.cassandra.db.marshal.LongType;
 import org.apache.cassandra.db.marshal.TimeUUIDType;
 import org.apache.cassandra.db.marshal.TupleType;
 import org.apache.cassandra.db.marshal.UTF8Type;
 import org.apache.cassandra.db.marshal.UUIDType;
+import org.apache.cassandra.db.partitions.PartitionIterator;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.db.rows.Row;
+import org.apache.cassandra.db.rows.RowIterator;
 import org.apache.cassandra.db.rows.Rows;
 import org.apache.cassandra.dht.IPartitioner;
 import org.apache.cassandra.dht.LocalPartitioner;
@@ -1430,6 +1437,8 @@ public final class SystemKeyspace
         return dcs;
     }
 
+    private static final ColumnFilter PAXOS_COLUMNS = ColumnFilter.all(Paxos);
+
     /**
      * Load the current paxos state for the table and key
      *
@@ -1437,9 +1446,34 @@ public final class SystemKeyspace
      */
     public static PaxosState.Snapshot loadPaxosState(DecoratedKey partitionKey, TableMetadata metadata, long nowInSec)
     {
-        String cql = "SELECT * FROM system." + PAXOS + " WHERE row_key = ? AND cf_id = ?";
-        List<Row> results = QueryProcessor.executeInternalRawWithNow(nowInSec, cql, partitionKey.getKey(), metadata.id.asUUID()).get(partitionKey);
-        if (results == null || results.isEmpty())
+        return paxosState(loadPaxosRow(partitionKey, metadata, nowInSec), partitionKey, metadata, nowInSec);
+    }
+
+    @VisibleForTesting
+    static Row loadPaxosRow(DecoratedKey partitionKey, TableMetadata metadata, long nowInSec)
+    {
+        // Re-decorate: the user table's partitioner may differ from system.paxos's (e.g. the CMS log table)
+        DecoratedKey paxosKey = Paxos.partitioner.decorateKey(partitionKey.getKey());
+        Clustering<?> clustering = Clustering.make(UUIDType.instance.decompose(metadata.id.asUUID()));
+        ClusteringIndexNamesFilter filter = new ClusteringIndexNamesFilter(FBUtilities.singleton(clustering, Paxos.comparator), false);
+        SinglePartitionReadCommand command = SinglePartitionReadCommand.create(Paxos, nowInSec, PAXOS_COLUMNS, RowFilter.none(), DataLimits.NONE,
+                                                                               paxosKey, filter, PotentialTxnConflicts.ALLOW);
+        try (ReadExecutionController controller = command.executionController();
+             PartitionIterator partitions = command.executeInternal(controller))
+        {
+            if (!partitions.hasNext())
+                return null;
+            try (RowIterator partition = partitions.next())
+            {
+                return partition.hasNext() ? partition.next() : null;
+            }
+        }
+    }
+
+    @VisibleForTesting
+    static PaxosState.Snapshot paxosState(Row row, DecoratedKey partitionKey, TableMetadata metadata, long nowInSec)
+    {
+        if (row == null)
         {
             Committed noneCommitted = Committed.none(partitionKey, metadata);
             return new PaxosState.Snapshot(Ballot.none(), Ballot.none(), null, noneCommitted);
@@ -1466,8 +1500,6 @@ public final class SystemKeyspace
                 }
         }
 
-
-        Row row = results.get(0);
 
         Ballot promisedWrite = PaxosRows.getWritePromise(row);
         if (promisedWrite.uuidTimestamp() < purgeBefore) promisedWrite = Ballot.none();
