@@ -35,6 +35,7 @@ import org.apache.cassandra.utils.FBUtilities;
 
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelInboundHandlerAdapter;
@@ -231,6 +232,33 @@ public class LoopSteeringTest
             channel.writeInbound(initiate.encode());
             channel.runPendingTasks();
             assertFalse(type + " connection refused", channel.isOpen());
+        }
+    }
+
+    @Test
+    public void theReplyBitSurvivesTheHandshakeWithoutDisturbingTheRest() throws Exception
+    {
+        for (OutboundConnectionSettings.Framing framing : OutboundConnectionSettings.Framing.values())
+        {
+            for (boolean replies : new boolean[]{ false, true })
+            {
+                HandshakeProtocol.Initiate sent = new HandshakeProtocol.Initiate(new AcceptVersions(minimum_version, current_version),
+                                                                                 ConnectionType.SMALL_MESSAGES, framing,
+                                                                                 FBUtilities.getBroadcastAddressAndPort(), replies);
+                ByteBuf encoded = sent.encode();
+                try
+                {
+                    HandshakeProtocol.Initiate received = HandshakeProtocol.Initiate.maybeDecode(encoded);
+                    assertEquals(sent, received);
+                    assertEquals(replies, received.replies);
+                    assertEquals(framing, received.framing);
+                    assertEquals(ConnectionType.SMALL_MESSAGES, received.type);
+                }
+                finally
+                {
+                    encoded.release();
+                }
+            }
         }
     }
 }

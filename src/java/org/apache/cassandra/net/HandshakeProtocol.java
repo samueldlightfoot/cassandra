@@ -73,9 +73,9 @@ class HandshakeProtocol
      *                      1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2 2 2 2 2 3 3
      *  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
      * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-     * |C C C M C      |    REQUEST    |      MIN      |      MAX      |
-     * |A A M O R      |    VERSION    |   SUPPORTED   |   SUPPORTED   |
-     * |T T P D C      |  (DEPRECATED) |    VERSION    |    VERSION    |
+     * |C C C M C R    |    REQUEST    |      MIN      |      MAX      |
+     * |A A M O R E    |    VERSION    |   SUPPORTED   |   SUPPORTED   |
+     * |T T P D C P    |  (DEPRECATED) |    VERSION    |    VERSION    |
      * +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
      * }
      * </pre>
@@ -83,6 +83,7 @@ class HandshakeProtocol
      * CMP - compression enabled bit
      * MOD - connection mode; if the bit is on, the connection is for streaming; if the bit is off, it is for inter-node messaging.
      * CRC - crc enabled bit
+     * REP - the initiator reads replies on this connection (a native-transport loop's connection; older peers ignore it)
      * VERSION - {@link org.apache.cassandra.net.MessagingService#current_version}
      */
     static class Initiate
@@ -97,13 +98,21 @@ class HandshakeProtocol
         final ConnectionType type;
         final Framing framing;
         final InetAddressAndPort from;
+        /** The initiator reads replies sent back on this connection. */
+        final boolean replies;
 
         Initiate(AcceptVersions acceptVersions, ConnectionType type, Framing framing, InetAddressAndPort from)
+        {
+            this(acceptVersions, type, framing, from, false);
+        }
+
+        Initiate(AcceptVersions acceptVersions, ConnectionType type, Framing framing, InetAddressAndPort from, boolean replies)
         {
             this.acceptVersions = acceptVersions;
             this.type = type;
             this.framing = framing;
             this.from = from;
+            this.replies = replies;
         }
 
         private int encodeFlags()
@@ -116,6 +125,8 @@ class HandshakeProtocol
 
             // framing id is split over 2nd and 4th bits, for backwards compatibility
             flags |= ((framing.id & 1) << 2) | ((framing.id & 2) << 3);
+            if (replies)
+                flags |= 1 << 5;
             flags |= (acceptVersions.min << 8); // legacy (pre40)
             flags |= (acceptVersions.min << 16);
             flags |= (acceptVersions.max << 24);
@@ -167,6 +178,7 @@ class HandshakeProtocol
                 Framing framing = Framing.forId(framingBits);
 
                 boolean isStream = getBits(flags, 3, 1) == 1;
+                boolean replies = getBits(flags, 5, 1) == 1;
 
                 ConnectionType type = isStream
                                     ? ConnectionType.STREAMING
@@ -180,7 +192,7 @@ class HandshakeProtocol
                     throw new InvalidCrc(read, computed);
 
                 buf.skipBytes(nio.position() - start);
-                return new Initiate(new AcceptVersions(minMessagingVersion, maxMessagingVersion), type, framing, from);
+                return new Initiate(new AcceptVersions(minMessagingVersion, maxMessagingVersion), type, framing, from, replies);
 
             }
             catch (EOFException e)
@@ -198,16 +210,17 @@ class HandshakeProtocol
             Initiate that = (Initiate)other;
             return    this.type == that.type
                    && this.framing == that.framing
+                   && this.replies == that.replies
                    && Objects.equals(this.acceptVersions, that.acceptVersions);
         }
 
         @Override
         public String toString()
         {
-            return String.format("Initiate(min: %d, max: %d, type: %s, framing: %b, from: %s)",
+            return String.format("Initiate(min: %d, max: %d, type: %s, framing: %b, from: %s, replies: %b)",
                                  acceptVersions.min,
                                  acceptVersions.max,
-                                 type, framing, from);
+                                 type, framing, from, replies);
         }
     }
 

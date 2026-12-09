@@ -229,6 +229,11 @@ public enum CassandraRelevantProperties
      * same on every node. A connection's source port names the sending loop, so it is placed on the matching loop here.
      * Read once at startup. */
     CQL_INTERNODE_LOOP_PORT("cassandra.tpc.internode_loop_port", "7020"),
+    /** With {@link #CQL_INTERNODE_LOOP_CONNECTIONS}, send each read reply back on the loop connection its request
+     * arrived on, as a two-way connection, so the reply carries the TCP acknowledgement for the request instead of each
+     * one-way connection acknowledging every segment alone. Negotiated per connection in the handshake: a peer without
+     * it replies on its own connections. Read once at startup. */
+    CQL_INTERNODE_LOOP_REPLIES("cassandra.tpc.internode_loop_replies", "false"),
     /** Number of native-transport event loops, instead of Netty's default of twice the available processors. 0 keeps
      * the default. Ignored when {@link #CQL_NATIVE_LOOP_CPUS} is set. Read once at startup. */
     CQL_NATIVE_LOOPS("cassandra.tpc.native_loops", "0"),

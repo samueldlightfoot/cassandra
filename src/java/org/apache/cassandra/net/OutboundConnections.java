@@ -93,6 +93,8 @@ public class OutboundConnections
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(MessagingMetrics.TYPE_NAME);
     /** Reads and read replies sent on the sending loop's own connection. */
     private static final Counter loopSends = Metrics.counter(FACTORY.createMetricName("LoopConnectionSends"));
+    /** Read replies sent back on the loop connection their request arrived on (see {@link LoopReplies}). */
+    private static final Counter loopReplies = Metrics.counter(FACTORY.createMetricName("LoopConnectionReplies"));
     /** Reads and read replies sent from a loop on the shared connections: the loop's connection was not established. */
     private static final Counter loopFallbacks = Metrics.counter(FACTORY.createMetricName("LoopConnectionFallbacks"));
     /**
@@ -156,6 +158,11 @@ public class OutboundConnections
     {
         if (LOOP_CONNECTIONS && type == null && (msg.verb() == Verb.READ_REQ || msg.verb() == Verb.READ_RSP))
         {
+            if (msg.verb() == Verb.READ_RSP && LoopReplies.ENABLED && LoopReplies.trySend(template.to, msg))
+            {
+                loopReplies.inc();
+                return;
+            }
             OutboundConnection loop = loopConnectionFor(msg);
             if (loop != null)
             {
@@ -405,6 +412,7 @@ public class OutboundConnections
     }
 
     public static long loopSendCount() { return loopSends.getCount(); }
+    public static long loopReplyCount() { return loopReplies.getCount(); }
     public static long loopFallbackCount() { return loopFallbacks.getCount(); }
     public static long loopSteerMissCount() { return loopSteerMisses.getCount(); }
 

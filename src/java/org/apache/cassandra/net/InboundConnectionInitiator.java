@@ -552,6 +552,8 @@ public class InboundConnectionInitiator
                         SocketFactory.encryptionConnectionSummary(pipeline.channel()));
 
             pipeline.addLast("deserialize", handler);
+            if (loops > 0 && initiate.replies && LoopReplies.ENABLED)
+                LoopReplies.register(initiate.from, pipeline.channel(), LoopReplies.encoder(initiate.framing), useMessagingVersion);
 
             try
             {

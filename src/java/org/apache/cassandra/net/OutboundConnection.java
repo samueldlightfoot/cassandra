@@ -1167,7 +1167,8 @@ public class OutboundConnection
                         Channel channel = success.channel;
                         Established established = new Established(success.messagingVersion, channel, payloadAllocator, settings);
                         state = established;
-                        channel.pipeline().addLast("handleExceptionalStates", new ChannelInboundHandlerAdapter() {
+                        // Ahead of any reply decoder, which consumes close and error events
+                        channel.pipeline().addAfter("frameEncoder", "handleExceptionalStates", new ChannelInboundHandlerAdapter() {
                             @Override
                             public void channelInactive(ChannelHandlerContext ctx)
                             {
@@ -1266,7 +1267,8 @@ public class OutboundConnection
                 {
                     logger.info("ConnectionId {} is falling back to {} reconnect strategy for retry", id(), fallBackSslFallbackConnectionTypes[index]);
                 }
-                initiateMessaging(eventLoop, type, fallBackSslFallbackConnectionTypes[index], settings, steeredLocalAddress(), result)
+                initiateMessaging(eventLoop, type, fallBackSslFallbackConnectionTypes[index], settings, steeredLocalAddress(),
+                                  loopIndex >= 0 && LoopReplies.ENABLED ? loopCount : 0, result)
                 .addListener(future -> {
                     if (future.isCancelled())
                         return;

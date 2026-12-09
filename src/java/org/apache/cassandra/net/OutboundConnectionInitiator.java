@@ -104,17 +104,20 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     private final OutboundConnectionSettings settings;
     /** The source address to bind, or null to let the system choose. */
     private final InetSocketAddress localAddress;
+    /** Above 0, this connection also reads replies, its inbound queue sized as one of this many shares. */
+    private final int replyShares;
     private final Promise<Result<SuccessType>> resultPromise;
     private boolean isClosed;
 
     private OutboundConnectionInitiator(ConnectionType type, SslFallbackConnectionType sslConnectionType, OutboundConnectionSettings settings,
-                                        InetSocketAddress localAddress, Promise<Result<SuccessType>> resultPromise)
+                                        InetSocketAddress localAddress, int replyShares, Promise<Result<SuccessType>> resultPromise)
     {
         this.type = type;
         this.sslConnectionType = sslConnectionType;
 
         this.settings = settings;
         this.localAddress = localAddress;
+        this.replyShares = replyShares;
         this.resultPromise = resultPromise;
     }
 
@@ -128,7 +131,7 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     public static Future<Result<StreamingSuccess>> initiateStreaming(EventLoop eventLoop, OutboundConnectionSettings settings,
                                                                      SslFallbackConnectionType sslConnectionType)
     {
-        return new OutboundConnectionInitiator<StreamingSuccess>(STREAMING, sslConnectionType, settings, null, AsyncPromise.withExecutor(eventLoop))
+        return new OutboundConnectionInitiator<StreamingSuccess>(STREAMING, sslConnectionType, settings, null, 0, AsyncPromise.withExecutor(eventLoop))
                .initiate(eventLoop);
     }
 
@@ -142,15 +145,19 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
     static Future<Result<MessagingSuccess>> initiateMessaging(EventLoop eventLoop, ConnectionType type, SslFallbackConnectionType sslConnectionType,
                                                               OutboundConnectionSettings settings, Promise<Result<MessagingSuccess>> result)
     {
-        return initiateMessaging(eventLoop, type, sslConnectionType, settings, null, result);
+        return initiateMessaging(eventLoop, type, sslConnectionType, settings, null, 0, result);
     }
 
-    /** @param localAddress the source address to bind, or null to let the system choose */
+    /**
+     * @param localAddress the source address to bind, or null to let the system choose
+     * @param replyShares above 0, ask the peer to send replies back on this connection, and read them with an inbound
+     *                    queue of this many shares
+     */
     static Future<Result<MessagingSuccess>> initiateMessaging(EventLoop eventLoop, ConnectionType type, SslFallbackConnectionType sslConnectionType,
                                                               OutboundConnectionSettings settings, InetSocketAddress localAddress,
-                                                              Promise<Result<MessagingSuccess>> result)
+                                                              int replyShares, Promise<Result<MessagingSuccess>> result)
     {
-        return new OutboundConnectionInitiator<>(type, sslConnectionType, settings, localAddress, result)
+        return new OutboundConnectionInitiator<>(type, sslConnectionType, settings, localAddress, replyShares, result)
                .initiate(eventLoop);
     }
 
@@ -330,7 +337,7 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
         @Override
         public void channelActive(final ChannelHandlerContext ctx) throws Exception
         {
-            Initiate msg = new Initiate(settings.acceptVersions, type, settings.framing, settings.from);
+            Initiate msg = new Initiate(settings.acceptVersions, type, settings.framing, settings.from, replyShares > 0);
             logger.trace("starting handshake with peer {}, msg = {}", settings.connectToId(), msg);
 
             AsyncChannelPromise.writeAndFlush(ctx, msg.encode(),
@@ -355,6 +362,15 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
          * do *not* send out the third message of the internode messaging handshake.
          * We will reconnect on the appropriate protocol version.
          */
+        /** Decode the replies the peer sends back on this connection, as if it had connected to us. */
+        private void addReplyReader(ChannelPipeline pipeline, int version)
+        {
+            FrameDecoder decoder = LoopReplies.decoder(settings.framing, GlobalBufferPoolAllocator.instance);
+            decoder.addLastTo(pipeline);
+            pipeline.addLast("deserialize", MessagingService.instance().getInbound(settings.to)
+                                                            .createHandler(decoder, type, pipeline.channel(), version, replyShares));
+        }
+
         @SuppressWarnings("unchecked")
         @Override
         protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out)
@@ -411,6 +427,9 @@ public class OutboundConnectionInitiator<SuccessType extends OutboundConnectionI
                     {
                         assert frameEncoder != null;
                         pipeline.addLast("frameEncoder", frameEncoder);
+                        // Before this handler goes: bytes it has buffered past the handshake pass to the decoder
+                        if (replyShares > 0)
+                            addReplyReader(pipeline, useMessagingVersion);
                     }
                     pipeline.remove(this);
                 }
