@@ -663,6 +663,15 @@ public interface Index
         default void updateRow(Row oldRowData, Row newRowData) {}
 
         /**
+         * @return {@code true} if {@link #updateRow} may instead receive the complete existing row and the complete
+         * merged row, including column data the update did not change
+         */
+        default boolean acceptsFullRowsOnUpdate()
+        {
+            return false;
+        }
+
+        /**
          * Notification that a row was removed from the partition.
          * Note that this is only called as part of either a compaction or a cleanup.
          * This context is indicated by the TransactionType supplied to the indexerFor method.

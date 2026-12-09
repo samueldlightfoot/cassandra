@@ -1551,12 +1551,19 @@ public class SecondaryIndexManager implements IndexRegistry, INotificationConsum
     private static final class WriteTimeTransaction implements UpdateTransaction
     {
         private final Index.Indexer[] indexers;
+        private final boolean allAcceptFullRows;
 
         private WriteTimeTransaction(Index.Indexer... indexers)
         {
             // don't allow null indexers, if we don't need any use a NullUpdater object
-            for (Index.Indexer indexer : indexers) assert indexer != null;
+            boolean allAcceptFullRows = true;
+            for (Index.Indexer indexer : indexers)
+            {
+                assert indexer != null;
+                allAcceptFullRows &= indexer.acceptsFullRowsOnUpdate();
+            }
             this.indexers = indexers;
+            this.allAcceptFullRows = allAcceptFullRows;
         }
 
         public void start()
@@ -1585,6 +1592,13 @@ public class SecondaryIndexManager implements IndexRegistry, INotificationConsum
 
         public void onUpdated(Row existing, Row updated)
         {
+            if (allAcceptFullRows)
+            {
+                for (Index.Indexer indexer : indexers)
+                    indexer.updateRow(existing, updated);
+                return;
+            }
+
             final Row.Builder toRemove = BTreeRow.sortedBuilder();
             toRemove.newRow(existing.clustering());
             toRemove.addPrimaryKeyLivenessInfo(existing.primaryKeyLivenessInfo());

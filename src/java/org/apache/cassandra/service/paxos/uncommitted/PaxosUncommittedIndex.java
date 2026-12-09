@@ -56,6 +56,7 @@ import org.apache.cassandra.dht.Token;
 import org.apache.cassandra.exceptions.InvalidRequestException;
 import org.apache.cassandra.index.Index;
 import org.apache.cassandra.index.IndexRegistry;
+import org.apache.cassandra.index.SingletonIndexGroup;
 import org.apache.cassandra.index.transactions.IndexTransaction;
 import org.apache.cassandra.io.sstable.SSTableReadsListener;
 import org.apache.cassandra.schema.ColumnMetadata;
@@ -132,7 +133,15 @@ public class PaxosUncommittedIndex implements Index, PaxosUncommittedTracker.Upd
 
     public void register(IndexRegistry registry)
     {
-        registry.registerIndex(this);
+        // Compaction and cleanup callbacks are no-ops here; handling them would make compaction track every input version
+        registry.registerIndex(this, new Group.Key(this), () -> new SingletonIndexGroup(this)
+        {
+            @Override
+            public boolean handles(IndexTransaction.Type type)
+            {
+                return type == IndexTransaction.Type.UPDATE;
+            }
+        });
     }
 
     public Optional<ColumnFamilyStore> getBackingTable()
@@ -279,6 +288,13 @@ public class PaxosUncommittedIndex implements Index, PaxosUncommittedTracker.Upd
         public void updateRow(Row oldRowData, Row newRowData)
         {
             ballotTracker().onUpdate(newRowData);
+        }
+
+        // Safe because the tracker keeps a max: unchanged cells were already seen when they entered the memtable
+        @Override
+        public boolean acceptsFullRowsOnUpdate()
+        {
+            return true;
         }
 
         public void removeRow(Row row) {}

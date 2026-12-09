@@ -19,6 +19,9 @@
 package org.apache.cassandra.service.paxos.uncommitted;
 
 import java.io.IOException;
+import java.util.List;
+
+import com.google.common.collect.Iterators;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -30,9 +33,20 @@ import org.slf4j.LoggerFactory;
 import org.apache.cassandra.SchemaLoader;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.cql3.statements.schema.CreateTableStatement;
+import org.apache.cassandra.db.Clustering;
 import org.apache.cassandra.db.ConsistencyLevel;
 import org.apache.cassandra.db.DecoratedKey;
+import org.apache.cassandra.db.ReadExecutionController;
+import org.apache.cassandra.db.SinglePartitionReadCommand;
+import org.apache.cassandra.db.SystemKeyspace;
+import org.apache.cassandra.db.marshal.UUIDType;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
+import org.apache.cassandra.db.partitions.UnfilteredPartitionIterator;
+import org.apache.cassandra.db.rows.BTreeRow;
+import org.apache.cassandra.db.rows.Cell;
+import org.apache.cassandra.db.rows.Row;
+import org.apache.cassandra.db.rows.UnfilteredRowIterator;
+import org.apache.cassandra.index.transactions.IndexTransaction;
 import org.apache.cassandra.schema.KeyspaceParams;
 import org.apache.cassandra.schema.TableMetadata;
 import org.apache.cassandra.service.paxos.Ballot;
@@ -41,6 +55,7 @@ import org.apache.cassandra.service.paxos.Paxos;
 import org.apache.cassandra.service.paxos.PaxosState;
 import org.apache.cassandra.service.paxos.PaxosState.MaybePromise.Outcome;
 import org.apache.cassandra.utils.ByteBufferUtil;
+import org.apache.cassandra.utils.FBUtilities;
 
 import static org.apache.cassandra.service.paxos.PaxosState.MaybePromise.Outcome.REJECT;
 import static org.apache.cassandra.service.paxos.PaxosState.ballotTracker;
@@ -143,6 +158,14 @@ public class PaxosBallotTrackerTest
         Assert.assertEquals(expected, ballotTracker().getHighBound());
     }
 
+    @Test
+    public void indexHandlesOnlyUpdates()
+    {
+        Assert.assertTrue(PAXOS_CFS.indexManager.handles(IndexTransaction.Type.UPDATE));
+        Assert.assertFalse(PAXOS_CFS.indexManager.handles(IndexTransaction.Type.COMPACTION));
+        Assert.assertFalse(PAXOS_CFS.indexManager.handles(IndexTransaction.Type.CLEANUP));
+    }
+
     /**
      * Tests that the ballot high bound is set correctly for all update types
      */
@@ -157,6 +180,66 @@ public class PaxosBallotTrackerTest
                 testHighBound(stage, order);
             }
         }
+    }
+
+    /**
+     * The tracker is fed complete rows on update; its high bound must match what the changed cells alone give.
+     */
+    @Test
+    public void highBoundFromFullRowsMatchesChangedCells()
+    {
+        DecoratedKey key = dk(1);
+        Ballot b1 = Paxos.ballotForConsistency(1001, ConsistencyLevel.SERIAL);
+        Ballot b2 = Paxos.ballotForConsistency(1002, ConsistencyLevel.SERIAL);
+        Ballot b3 = Paxos.ballotForConsistency(1003, ConsistencyLevel.SERIAL);
+        Ballot b4 = Paxos.ballotForConsistency(1004, ConsistencyLevel.SERIAL);
+        Ballot b5 = Paxos.ballotForConsistency(1005, ConsistencyLevel.SERIAL);
+
+        // includes writes older than cells already in the row, which the full row still carries
+        List<Runnable> steps = List.of(() -> SystemKeyspace.savePaxosWritePromise(key, cfm, b2),
+                                       () -> SystemKeyspace.savePaxosReadPromise(key, cfm, b1),
+                                       () -> SystemKeyspace.savePaxosProposal(new Commit.Proposal(b2, PaxosRowsTest.nonEmptyUpdate(b2, cfm, key))),
+                                       () -> SystemKeyspace.savePaxosWritePromise(key, cfm, b4),
+                                       () -> SystemKeyspace.savePaxosCommit(new Commit.Committed(b3, PaxosRowsTest.nonEmptyUpdate(b3, cfm, key))),
+                                       () -> SystemKeyspace.savePaxosProposal(new Commit.Proposal(b1, PaxosRowsTest.nonEmptyUpdate(b1, cfm, key))),
+                                       () -> SystemKeyspace.savePaxosReadPromise(key, cfm, b5),
+                                       () -> SystemKeyspace.savePaxosCommit(new Commit.Committed(b4, PaxosRowsTest.nonEmptyUpdate(b4, cfm, key))));
+
+        Row before = null;
+        for (Runnable step : steps)
+        {
+            Ballot bound = ballotTracker().getHighBound();
+            step.run();
+            Row after = paxosRow(key);
+            Assert.assertEquals(PaxosRows.getHighBallot(changedCells(before, after), bound), ballotTracker().getHighBound());
+            before = after;
+        }
+        Assert.assertEquals(b5, ballotTracker().getHighBound());
+    }
+
+    private static Row paxosRow(DecoratedKey key)
+    {
+        TableMetadata paxos = PAXOS_CFS.metadata();
+        SinglePartitionReadCommand command = SinglePartitionReadCommand.create(paxos, FBUtilities.nowInSeconds(), key,
+                                                                              Clustering.make(UUIDType.instance.decompose(cfm.id.asUUID())));
+        try (ReadExecutionController controller = command.executionController();
+             UnfilteredPartitionIterator partitions = command.executeLocally(controller);
+             UnfilteredRowIterator partition = Iterators.getOnlyElement(partitions))
+        {
+            return (Row) Iterators.getOnlyElement(partition);
+        }
+    }
+
+    private static Row changedCells(Row before, Row after)
+    {
+        Row.Builder builder = BTreeRow.sortedBuilder();
+        builder.newRow(after.clustering());
+        for (Cell<?> cell : after.cells())
+        {
+            if (before == null || !cell.equals(before.getCell(cell.column())))
+                builder.addCell(cell);
+        }
+        return builder.build();
     }
 
     @Test
