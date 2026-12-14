@@ -69,10 +69,15 @@ public abstract class AbstractMutationVerbHandler<T extends IMutation> implement
         }
         catch (RetryOnDifferentSystemException e)
         {
-            logger.debug("Responding with retry on different system");
-            MessagingService.instance().respondWithFailure(RETRY_ON_DIFFERENT_TRANSACTION_SYSTEM, message);
-            Tracing.trace("Payload application resulted in RetryOnDifferentSysten");
+            respondRetryOnDifferentSystem(message);
         }
+    }
+
+    protected void respondRetryOnDifferentSystem(Message<T> message)
+    {
+        logger.debug("Responding with retry on different system");
+        MessagingService.instance().respondWithFailure(RETRY_ON_DIFFERENT_TRANSACTION_SYSTEM, message);
+        Tracing.trace("Payload application resulted in RetryOnDifferentSysten");
     }
 
     abstract void applyMutation(Message<T> message, InetAddressAndPort respondToAddress);

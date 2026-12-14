@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.OptionalInt;
 
 import org.apache.cassandra.concurrent.ShardExecutors;
+import org.apache.cassandra.exceptions.RetryOnDifferentSystemException;
 import org.apache.cassandra.exceptions.WriteTimeoutException;
 import org.apache.cassandra.locator.InetAddressAndPort;
 import org.apache.cassandra.net.ForwardingInfo;
@@ -85,6 +86,12 @@ public class MutationVerbHandler extends AbstractMutationVerbHandler<Mutation>
         Mutation mutation = message.payload;
         Runnable apply = () -> mutation.applyFuture().addCallback(o -> respond(message, respondToAddress, params), wto -> failed());
 
+        if (WriteWouldBlockException.inScope())
+        {
+            applyOnLoop(message, apply);
+            return;
+        }
+
         // Apply on the mutation's shard executor when routing is on and it is routable; otherwise apply
         // on the current (mutation stage) thread as before. The ack callback runs on the applying thread
         // either way, which is safe: MessageParams were captured above, before the apply.
@@ -104,6 +111,49 @@ public class MutationVerbHandler extends AbstractMutationVerbHandler<Mutation>
             }
         }
         apply.run();
+    }
+
+    /**
+     * Applies on this event loop, handing off whatever would wait: the whole apply, to the stage, if nothing is written
+     * yet, else the rest of it. Only the apply moves, never the verb: forwarding and checks are not repeated.
+     */
+    private void applyOnLoop(Message<Mutation> message, Runnable apply)
+    {
+        try
+        {
+            apply.run();
+        }
+        catch (WriteWouldBlockException e)
+        {
+            e.countGiveUp();
+            WriteWouldBlockException.handOff(() -> applyOffLoop(message, apply));
+            return;
+        }
+        WriteWouldBlockException.HandOff rest = WriteWouldBlockException.takeHandOff();
+        if (rest != null)
+            WriteWouldBlockException.handOff(rest.wrap(r -> () -> applyOffLoop(message, r)));
+    }
+
+    /** Answers a failure as {@code doVerb}, {@code processMessage} and {@code InboundSink} would have on the stage. */
+    private void applyOffLoop(Message<Mutation> message, Runnable apply)
+    {
+        try
+        {
+            apply.run();
+        }
+        catch (WriteTimeoutException wto)
+        {
+            failed();
+        }
+        catch (RetryOnDifferentSystemException e)
+        {
+            respondRetryOnDifferentSystem(message);
+        }
+        catch (Throwable t)
+        {
+            MessagingService.instance().inboundSink.fail(message.header, t);
+            throw t;
+        }
     }
 
     private static void forwardToLocalNodes(Message<Mutation> originalMessage, ForwardingInfo forwardTo)

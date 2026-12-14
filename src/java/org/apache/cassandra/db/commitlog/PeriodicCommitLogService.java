@@ -20,6 +20,7 @@ package org.apache.cassandra.db.commitlog;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.db.WriteWouldBlockException;
 
 import static org.apache.cassandra.utils.Clock.Global.nanoTime;
 
@@ -36,11 +37,18 @@ class PeriodicCommitLogService extends AbstractCommitLogService
     protected void maybeWaitForSync(CommitLogSegment.Allocation alloc)
     {
         long expectedSyncTime = nanoTime() - blockWhenSyncLagsNanos;
-        if (lastSyncedAt < expectedSyncTime)
+        // An event loop checked the lag before appending (wouldWaitForSync); one write past the line is harmless
+        if (lastSyncedAt < expectedSyncTime && !WriteWouldBlockException.inScope())
         {
             pending.incrementAndGet();
             awaitSyncAt(expectedSyncTime, commitLog.metrics.waitingOnCommit.time());
             pending.decrementAndGet();
         }
+    }
+
+    @Override
+    boolean wouldWaitForSync()
+    {
+        return lastSyncedAt < nanoTime() - blockWhenSyncLagsNanos;
     }
 }

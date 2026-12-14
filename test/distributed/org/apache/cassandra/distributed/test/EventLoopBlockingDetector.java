@@ -84,6 +84,8 @@ final class EventLoopBlockingDetector
                     continue;
                 if (event.getEventType().getName().equals("jdk.JavaMonitorEnter") && isSelectorWakeup(event))
                     continue;
+                if (isRecorderItself(event))
+                    continue;
                 blocked.add(event);
             }
             return blocked;
@@ -106,6 +108,14 @@ final class EventLoopBlockingDetector
                && event.getStackTrace().getFrames().stream()
                        .anyMatch(f -> f.getMethod().getType().getName().startsWith("sun.nio.ch.")
                                       && f.getMethod().getName().equals("clearInterrupt"));
+    }
+
+    /** JFR's own event writer, recording another event: an artefact of the recording. */
+    private static boolean isRecorderItself(RecordedEvent event)
+    {
+        return event.getStackTrace() != null
+               && !event.getStackTrace().getFrames().isEmpty()
+               && event.getStackTrace().getFrames().get(0).getMethod().getType().getName().startsWith("jdk.jfr.internal.");
     }
 
     private static boolean isNettyNioRead(RecordedEvent event)

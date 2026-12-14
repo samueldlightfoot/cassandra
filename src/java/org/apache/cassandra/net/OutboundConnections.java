@@ -53,6 +53,7 @@ import io.netty.util.concurrent.Future; // checkstyle: permit this import
 
 import static java.lang.Math.max;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
 import static org.apache.cassandra.config.CassandraRelevantProperties.OTCP_LARGE_MESSAGE_THRESHOLD;
 import static org.apache.cassandra.gms.Gossiper.instance;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
@@ -88,14 +89,16 @@ public class OutboundConnections
 
     /** See {@code CQL_INTERNODE_LOOP_CONNECTIONS}. Read once at startup. */
     public static final boolean LOOP_CONNECTIONS = CQL_INTERNODE_LOOP_CONNECTIONS.getBoolean();
+    /** See {@code CQL_REPLICA_WRITES_ON_LOOP}. Read once at startup. */
+    public static final boolean LOOP_WRITES = LOOP_CONNECTIONS && CQL_REPLICA_WRITES_ON_LOOP.getBoolean();
     private static final long LOOP_CONNECT_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(MessagingMetrics.TYPE_NAME);
-    /** Reads and read replies sent on the sending loop's own connection. */
+    /** Requests and replies sent on the sending loop's own connection. */
     private static final Counter loopSends = Metrics.counter(FACTORY.createMetricName("LoopConnectionSends"));
-    /** Read replies sent back on the loop connection their request arrived on (see {@link LoopReplies}). */
+    /** Replies sent back on the loop connection their request arrived on (see {@link LoopReplies}). */
     private static final Counter loopReplies = Metrics.counter(FACTORY.createMetricName("LoopConnectionReplies"));
-    /** Reads and read replies sent from a loop on the shared connections: the loop's connection was not established. */
+    /** Requests and replies sent from a loop on the shared connections: the loop's connection was not established. */
     private static final Counter loopFallbacks = Metrics.counter(FACTORY.createMetricName("LoopConnectionFallbacks"));
     /**
      * Flushes, and messages in them, on loop connections and on the shared small-message connections. Messages per
@@ -156,9 +159,9 @@ public class OutboundConnections
      */
     public void enqueue(Message msg, ConnectionType type) throws ClosedChannelException
     {
-        if (LOOP_CONNECTIONS && type == null && (msg.verb() == Verb.READ_REQ || msg.verb() == Verb.READ_RSP))
+        if (LOOP_CONNECTIONS && type == null && onLoopConnections(msg.verb()))
         {
-            if (msg.verb() == Verb.READ_RSP && LoopReplies.ENABLED && LoopReplies.trySend(template.to, msg))
+            if ((msg.verb() == Verb.READ_RSP || msg.verb() == Verb.MUTATION_RSP) && LoopReplies.ENABLED && LoopReplies.trySend(template.to, msg))
             {
                 loopReplies.inc();
                 return;
@@ -180,6 +183,12 @@ public class OutboundConnections
             }
         }
         connectionFor(msg, type).enqueue(msg);
+    }
+
+    private static boolean onLoopConnections(Verb verb)
+    {
+        return verb == Verb.READ_REQ || verb == Verb.READ_RSP
+               || (LOOP_WRITES && (verb == Verb.MUTATION_REQ || verb == Verb.MUTATION_RSP));
     }
 
     /**

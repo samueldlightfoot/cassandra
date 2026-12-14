@@ -286,6 +286,12 @@ public abstract class AbstractCommitLogService
 
     protected abstract void maybeWaitForSync(Allocation alloc);
 
+    /** True if a write appended now would wait for a sync. */
+    boolean wouldWaitForSync()
+    {
+        return true;
+    }
+
     /**
      * Request an additional sync cycle without blocking.
      */

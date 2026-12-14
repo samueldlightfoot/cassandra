@@ -43,6 +43,7 @@ import org.cliffc.high_scale_lib.NonBlockingHashMap;
 
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.Mutation;
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.io.FSWriteError;
 import org.apache.cassandra.io.util.File;
@@ -252,7 +253,11 @@ public abstract class CommitLogSegment
                 assert buffer != null;
                 return prev;
             }
-            LockSupport.parkNanos(1); // ConstantBackoffCAS Algorithm from https://arxiv.org/pdf/1305.5800.pdf
+            // parkNanos(1) can sleep for milliseconds with timer slack, which an event loop must not
+            if (WriteWouldBlockException.inScope())
+                Thread.onSpinWait();
+            else
+                LockSupport.parkNanos(1); // ConstantBackoffCAS Algorithm from https://arxiv.org/pdf/1305.5800.pdf
         }
     }
 

@@ -277,6 +277,13 @@ public enum CassandraRelevantProperties
      * would block on storage gives up and is redone on {@code Stage.READ}, so this needs
      * {@code cassandra.tpc.suspendable_reads}. Read once at startup. */
     CQL_REPLICA_READS_ON_LOOP("cassandra.tpc.replica_reads_on_loop", "false"),
+    /** With {@link #CQL_INTERNODE_LOOP_CONNECTIONS}, loop connections also carry writes (MUTATION_REQ) and their
+     * acknowledgements, and a peer's write that arrives on one is applied on that event loop instead of
+     * {@code Stage.MUTATION}, then acknowledged from it. Anything the apply would wait for (a commit log sync or
+     * segment, memtable memory, a contended memtable shard) moves to the stage instead; nothing is applied twice.
+     * Only periodic commit logs and tables on TrieMemtable without views, CDC, counters or indexes other than
+     * non-vector SAI qualify. Read once at startup. */
+    CQL_REPLICA_WRITES_ON_LOOP("cassandra.tpc.replica_writes_on_loop", "false"),
     /** Deliver replica acknowledgements of a client write to the native-transport event loop that decoded the request,
      * instead of the response stage, so the write completes and its response is flushed there. Counter writes, logged
      * batches, hints and Paxos are unaffected. Read once at startup. */

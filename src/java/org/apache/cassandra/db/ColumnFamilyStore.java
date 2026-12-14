@@ -94,9 +94,11 @@ import org.apache.cassandra.db.lifecycle.LifecycleTransaction;
 import org.apache.cassandra.db.lifecycle.SSTableSet;
 import org.apache.cassandra.db.lifecycle.Tracker;
 import org.apache.cassandra.db.lifecycle.View;
+import org.apache.cassandra.db.memtable.AbstractAllocatorMemtable;
 import org.apache.cassandra.db.memtable.Flushing;
 import org.apache.cassandra.db.memtable.Memtable;
 import org.apache.cassandra.db.memtable.ShardBoundaries;
+import org.apache.cassandra.db.memtable.TrieMemtable;
 import org.apache.cassandra.db.partitions.CachedPartition;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.db.repair.CassandraTableRepairManager;
@@ -112,8 +114,10 @@ import org.apache.cassandra.dht.Token;
 import org.apache.cassandra.exceptions.ConfigurationException;
 import org.apache.cassandra.exceptions.InvalidRequestException;
 import org.apache.cassandra.exceptions.StartupException;
+import org.apache.cassandra.index.Index;
 import org.apache.cassandra.index.SecondaryIndexManager;
 import org.apache.cassandra.index.internal.CassandraIndex;
+import org.apache.cassandra.index.sai.StorageAttachedIndex;
 import org.apache.cassandra.index.transactions.UpdateTransaction;
 import org.apache.cassandra.io.sstable.Component;
 import org.apache.cassandra.io.sstable.Descriptor;
@@ -1523,6 +1527,15 @@ public class ColumnFamilyStore implements ColumnFamilyStoreMBean, Memtable.Owner
         try
         {
             Memtable mt = data.getMemtableFor(opGroup, commitLogPosition);
+            // On an event loop, after the commit log append: anything that would wait moves to the stage before
+            // this update touches the memtable
+            if (WriteWouldBlockException.mayGiveUp())
+            {
+                if (!writesMayRunOnLoop(mt))
+                    throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.INELIGIBLE);
+                if (!AbstractAllocatorMemtable.MEMORY_POOL.hasRoomFor(0))
+                    throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.MEMORY);
+            }
             UpdateTransaction indexer = newUpdateTransaction(update, context, updateIndexes, mt);
             long timeDelta = mt.put(update, indexer, opGroup);
             DecoratedKey key = update.partitionKey();
@@ -1543,6 +1556,11 @@ public class ColumnFamilyStore implements ColumnFamilyStoreMBean, Memtable.Owner
             if(timeDelta < Long.MAX_VALUE)
                 metric.colUpdateTimeDeltaHistogram.update(Math.min(18165375903306L, timeDelta));
         }
+        catch (WriteWouldBlockException e)
+        {
+            // The caller decides where the apply continues
+            throw e;
+        }
         catch (RuntimeException e)
         {
             String message = e.getMessage() + " for ks: " + keyspace.getName() + ", table: " + name;
@@ -1554,6 +1572,25 @@ public class ColumnFamilyStore implements ColumnFamilyStoreMBean, Memtable.Owner
         }
     }
     
+    /**
+     * True if a write to this table may apply on an event loop, into {@code memtable}. Only TrieMemtable's shard lock
+     * can be tried instead of waited for. Counters are left on the stage until proven there. An index other than a
+     * non-vector SAI writes other tables or takes its own locks.
+     */
+    public boolean writesMayRunOnLoop(Memtable memtable)
+    {
+        if (!(memtable instanceof TrieMemtable) || metadata().isCounter())
+            return false;
+        if (!indexManager.hasIndexes())
+            return true;
+        for (Index index : indexManager.listIndexes())
+        {
+            if (!(index instanceof StorageAttachedIndex) || ((StorageAttachedIndex) index).termType().isVector())
+                return false;
+        }
+        return true;
+    }
+
     private UpdateTransaction newUpdateTransaction(PartitionUpdate update, CassandraWriteContext context, boolean updateIndexes, Memtable memtable)
     {
         return updateIndexes

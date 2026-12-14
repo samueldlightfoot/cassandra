@@ -471,6 +471,11 @@ public class Keyspace
 
         boolean requiresViewUpdate = updateIndexes && viewManager.updatesAffectView(mutation, false);
 
+        // On an event loop: view updates take locks and write a batchlog, and only a deferrable apply may finish on
+        // the stage after its commit log append
+        if ((requiresViewUpdate || !isDeferrable) && WriteWouldBlockException.mayGiveUp())
+            throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.INELIGIBLE);
+
         if (requiresViewUpdate)
         {
             Mutation.viewLockAcquireStartUpdater.compareAndSet(mutation, 0L, currentTimeMillis());
@@ -559,40 +564,27 @@ public class Keyspace
                     columnFamilyStores.get(tableId).metric.viewLockAcquireTime.update(acquireTime, MILLISECONDS);
             }
         }
-        try (WriteContext ctx = getWriteHandler().beginWrite(mutation, makeDurable))
+        WriteContext ctx = null;
+        boolean handedOff = false;
+        try
         {
+            ctx = getWriteHandler().beginWrite(mutation, makeDurable);
             ConsensusMigrationMutationHelper.validateSafeToExecuteNonTransactionally(mutation);
+            int applied = 0;
             for (PartitionUpdate upd : mutation.getPartitionUpdates())
             {
-                ColumnFamilyStore cfs = columnFamilyStores.get(upd.metadata().id);
-                if (cfs == null)
+                try
                 {
-                    logger.error("Attempting to mutate non-existant table {} ({}.{})", upd.metadata().id, upd.metadata().keyspace, upd.metadata().name);
-                    continue;
+                    applyUpdate(upd, ctx, makeDurable, updateIndexes, requiresViewUpdate);
                 }
-                AtomicLong baseComplete = null;
-
-                if (requiresViewUpdate)
+                catch (WriteWouldBlockException e)
                 {
-                    baseComplete = new AtomicLong(Long.MAX_VALUE);
-                    try
-                    {
-                        Tracing.trace("Creating materialized view mutations from base table replica");
-                        viewManager.forTable(upd.metadata()).pushViewReplicaUpdates(upd, makeDurable, baseComplete);
-                    }
-                    catch (Throwable t)
-                    {
-                        JVMStabilityInspector.inspectThrowable(t);
-                        logger.error(String.format("Unknown exception caught while attempting to update MaterializedView! %s",
-                                                   upd.metadata().toString()), t);
-                        throw t;
-                    }
+                    e.countContinuation();
+                    continueOnStage(mutation, applied, ctx, makeDurable, updateIndexes, future);
+                    handedOff = true;
+                    return future;
                 }
-
-                cfs.getWriteHandler().write(upd, ctx, updateIndexes);
-
-                if (requiresViewUpdate)
-                    baseComplete.set(currentTimeMillis());
+                applied++;
             }
 
             if (future != null) {
@@ -602,6 +594,8 @@ public class Keyspace
         }
         finally
         {
+            if (ctx != null && !handedOff)
+                ctx.close();
             if (locks != null)
             {
                 for (Lock lock : locks)
@@ -609,6 +603,74 @@ public class Keyspace
                         lock.unlock();
             }
         }
+    }
+
+    private void applyUpdate(PartitionUpdate upd, WriteContext ctx, boolean makeDurable, boolean updateIndexes, boolean requiresViewUpdate)
+    {
+        ColumnFamilyStore cfs = columnFamilyStores.get(upd.metadata().id);
+        if (cfs == null)
+        {
+            logger.error("Attempting to mutate non-existant table {} ({}.{})", upd.metadata().id, upd.metadata().keyspace, upd.metadata().name);
+            return;
+        }
+        AtomicLong baseComplete = null;
+
+        if (requiresViewUpdate)
+        {
+            baseComplete = new AtomicLong(Long.MAX_VALUE);
+            try
+            {
+                Tracing.trace("Creating materialized view mutations from base table replica");
+                viewManager.forTable(upd.metadata()).pushViewReplicaUpdates(upd, makeDurable, baseComplete);
+            }
+            catch (Throwable t)
+            {
+                JVMStabilityInspector.inspectThrowable(t);
+                logger.error(String.format("Unknown exception caught while attempting to update MaterializedView! %s",
+                                           upd.metadata().toString()), t);
+                throw t;
+            }
+        }
+
+        cfs.getWriteHandler().write(upd, ctx, updateIndexes);
+
+        if (requiresViewUpdate)
+            baseComplete.set(currentTimeMillis());
+    }
+
+    /**
+     * Hands the updates after the first {@code applied} off the loop, inside {@code ctx}'s op group: the mutation is
+     * already in the commit log and must not be appended again. Its future completes, and so it is acknowledged,
+     * once they are applied.
+     */
+    private void continueOnStage(Mutation mutation, int applied, WriteContext ctx, boolean makeDurable, boolean updateIndexes, Promise<?> future)
+    {
+        WriteWouldBlockException.handOffContinuation(() -> {
+            try
+            {
+                int skip = applied;
+                for (PartitionUpdate upd : mutation.getPartitionUpdates())
+                {
+                    if (skip-- <= 0)
+                        applyUpdate(upd, ctx, makeDurable, updateIndexes, false);
+                }
+                if (future != null)
+                    future.trySuccess(null);
+            }
+            catch (Throwable t)
+            {
+                // Nobody else sees this thread's exceptions: fail the write so its sender is answered, not timed out
+                JVMStabilityInspector.inspectThrowable(t);
+                logger.error("Applying a mutation after its commit log append failed", t);
+                if (future != null)
+                    future.tryFailure(t);
+            }
+            finally
+            {
+                // A flush waits for every write's op group to close
+                ctx.close();
+            }
+        });
     }
 
     public AbstractReplicationStrategy getReplicationStrategy()

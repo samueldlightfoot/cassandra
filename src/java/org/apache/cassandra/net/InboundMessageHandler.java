@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.concurrent.ExecutorLocals;
 import org.apache.cassandra.concurrent.Stage;
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.exceptions.IncompatibleSchemaException;
 import org.apache.cassandra.io.util.DataInputBuffer;
 import org.apache.cassandra.locator.InetAddressAndPort;
@@ -433,6 +434,7 @@ public class InboundMessageHandler extends AbstractMessageHandler
         if (task instanceof ProcessSmallMessage
             && (ResponseLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
                 || ReplicaReadLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
+                || ReplicaWriteLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
                 || ShardInboundRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)))
             return;
 
@@ -454,6 +456,7 @@ public class InboundMessageHandler extends AbstractMessageHandler
             boolean expired = approxTime.isAfter(approxStartTimeNanos, header.expiresAtNanos);
 
             boolean processed = false;
+            boolean handedOff = false;
             try
             {
                 callbacks.onExecuting(size(), header, approxStartTimeNanos - header.createdAtNanos, NANOSECONDS);
@@ -470,19 +473,43 @@ public class InboundMessageHandler extends AbstractMessageHandler
                     consumer.accept(message);
                     processed = true;
                     callbacks.onProcessed(size(), header);
+                    handedOff = WriteWouldBlockException.ENABLED && handOffRest(approxStartTimeNanos);
                 }
             }
             finally
             {
-                if (processed)
-                    releaseProcessedCapacity(size(), header);
-                else
-                    releaseCapacity(size());
-
-                releaseResources();
-
-                callbacks.onExecuted(size(), header, approxTime.now() - approxStartTimeNanos, NANOSECONDS);
+                if (!handedOff)
+                    finish(processed, approxStartTimeNanos);
             }
+        }
+
+        /**
+         * Executes off the loop what an event loop's write handed off ({@link WriteWouldBlockException#takeHandOff}).
+         * The message keeps its inbound capacity until that ends: released now, it would lift backpressure exactly
+         * when the node is falling behind.
+         *
+         * @return false if nothing was handed off
+         */
+        private boolean handOffRest(long approxStartTimeNanos)
+        {
+            WriteWouldBlockException.HandOff rest = WriteWouldBlockException.takeHandOff();
+            if (rest == null)
+                return false;
+            rest.execute(ExecutorLocals.current(), header().verb.stage, () -> finish(true, approxStartTimeNanos));
+            return true;
+        }
+
+        private void finish(boolean processed, long approxStartTimeNanos)
+        {
+            Header header = header();
+            if (processed)
+                releaseProcessedCapacity(size(), header);
+            else
+                releaseCapacity(size());
+
+            releaseResources();
+
+            callbacks.onExecuted(size(), header, approxTime.now() - approxStartTimeNanos, NANOSECONDS);
         }
 
         abstract int size();

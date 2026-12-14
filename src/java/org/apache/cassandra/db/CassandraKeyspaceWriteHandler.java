@@ -23,8 +23,10 @@ import java.util.Set;
 
 import org.apache.cassandra.db.commitlog.CommitLog;
 import org.apache.cassandra.db.commitlog.CommitLogPosition;
+import org.apache.cassandra.db.memtable.AbstractAllocatorMemtable;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.exceptions.RequestExecutionException;
+import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.schema.TableId;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.utils.concurrent.OpOrder;
@@ -41,6 +43,16 @@ public class CassandraKeyspaceWriteHandler implements KeyspaceWriteHandler
     @Override
     public WriteContext beginWrite(Mutation mutation, boolean makeDurable) throws RequestExecutionException
     {
+        // On an event loop, the waits that would follow the commit log append are checked before it, while the whole
+        // apply can still move to the stage
+        if (WriteWouldBlockException.mayGiveUp())
+        {
+            if (makeDurable && CommitLog.instance.wouldWaitForSync())
+                throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.SYNC_LAG);
+            if (!AbstractAllocatorMemtable.MEMORY_POOL.hasRoomFor(mutation.serializedSize(MessagingService.current_version)))
+                throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.MEMORY);
+        }
+
         OpOrder.Group group = null;
         try
         {

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -45,6 +46,7 @@ import org.apache.cassandra.db.DeletionInfo;
 import org.apache.cassandra.db.PartitionPosition;
 import org.apache.cassandra.db.RegularAndStaticColumns;
 import org.apache.cassandra.db.Slices;
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.db.commitlog.CommitLogPosition;
 import org.apache.cassandra.db.filter.ClusteringIndexFilter;
 import org.apache.cassandra.db.filter.ColumnFilter;
@@ -99,6 +101,13 @@ public class TrieMemtable extends AbstractShardedMemtable
     /** If keys is below this length, we will use a recursive procedure for inserting data in the memtable trie. */
     @VisibleForTesting
     public static final int MAX_RECURSIVE_KEY_LENGTH = 128;
+
+    /**
+     * How long an event loop spins for a contended shard lock before handing the rest of its apply off. A running
+     * holder's put takes a few microseconds, so this covers it with a couple queued behind it; a hand-off costs a thread
+     * wake-up, tens of microseconds, so spinning longer would cost more than it saves. Only a parked holder outlasts it.
+     */
+    private static final long LOOP_LOCK_SPIN_NANOS = TimeUnit.MICROSECONDS.toNanos(10);
 
     /** The byte-ordering conversion version to use for memtables. */
     public static final ByteComparable.Version BYTE_COMPARABLE_VERSION = ByteComparable.Version.OSS50;
@@ -565,9 +574,22 @@ public class TrieMemtable extends AbstractShardedMemtable
             {
                 metrics.contendedPuts.inc();
                 long lockStartTime = Clock.Global.nanoTime();
-                writeLock.lock();
+                if (WriteWouldBlockException.mayGiveUp())
+                {
+                    // An event loop never parks: past the spin the holder may be parked waiting for memtable memory,
+                    // so the rest of the apply is handed off instead
+                    if (!spinForLock(lockStartTime))
+                        throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.SHARD_LOCK);
+                }
+                else
+                {
+                    writeLock.lock();
+                }
                 metrics.contentionTime.addNano(Clock.Global.nanoTime() - lockStartTime);
             }
+            boolean onLoop = WriteWouldBlockException.inScope();
+            if (onLoop)
+                WriteWouldBlockException.lockAcquired();
             try
             {
                 try
@@ -596,9 +618,23 @@ public class TrieMemtable extends AbstractShardedMemtable
             }
             finally
             {
+                if (onLoop)
+                    WriteWouldBlockException.lockReleased();
                 writeLock.unlock();
             }
             return updater.colUpdateTimeDelta;
+        }
+
+        private boolean spinForLock(long start)
+        {
+            do
+            {
+                Thread.onSpinWait();
+                if (writeLock.tryLock())
+                    return true;
+            }
+            while (Clock.Global.nanoTime() - start < LOOP_LOCK_SPIN_NANOS);
+            return false;
         }
 
         public boolean isClean()

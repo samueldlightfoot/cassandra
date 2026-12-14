@@ -85,6 +85,12 @@ public abstract class MemtablePool
 
     public abstract MemtableAllocator newAllocator(String table);
 
+    /** True if {@code size} more bytes fit under each sub-pool's limit. A sub-pool with no limit is not in use. */
+    public boolean hasRoomFor(long size)
+    {
+        return onHeap.hasRoomFor(size) && offHeap.hasRoomFor(size);
+    }
+
     public boolean needsCleaning()
     {
         return onHeap.needsCleaning() || offHeap.needsCleaning();
@@ -149,6 +155,11 @@ public abstract class MemtablePool
         }
 
         /** Methods to allocate space **/
+
+        boolean hasRoomFor(long size)
+        {
+            return limit == 0 || allocated + size <= limit;
+        }
 
         boolean tryAllocate(long size)
         {

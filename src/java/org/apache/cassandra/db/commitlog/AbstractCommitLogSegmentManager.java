@@ -44,6 +44,7 @@ import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.Keyspace;
 import org.apache.cassandra.db.Mutation;
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.io.util.File;
 import org.apache.cassandra.io.util.FileUtils;
 import org.apache.cassandra.io.util.SimpleCachedBufferPool;
@@ -314,6 +315,11 @@ public abstract class AbstractCommitLogSegmentManager
                     availableSegment = null;
                     break;
                 }
+
+                // An event loop must not wait for the next segment to be built. Nothing is allocated yet, so the
+                // whole apply can move to the stage
+                if (WriteWouldBlockException.mayGiveUp())
+                    throw WriteWouldBlockException.giveUp(WriteWouldBlockException.Reason.SEGMENT);
             }
 
             awaitAvailableSegment(old);

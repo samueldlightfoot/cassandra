@@ -260,6 +260,12 @@ public class CommitLog implements CommitLogMBean
         return segmentManager.getCurrentPosition();
     }
 
+    /** True if a write appended now would wait for a sync: always in batch and group modes. */
+    public boolean wouldWaitForSync()
+    {
+        return executor.wouldWaitForSync();
+    }
+
     /**
      * Flushes all dirty CFs, waiting for them to free and recycle any segments they were retaining
      */

@@ -26,6 +26,7 @@ import com.codahale.metrics.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.utils.concurrent.OpOrder;
 import org.apache.cassandra.utils.concurrent.WaitQueue;
 
@@ -178,7 +179,9 @@ public abstract class MemtableAllocator
                     acquired(size);
                     return;
                 }
-                if (opGroup.isBlocking())
+                // An event loop never parks. It checked for room before its commit log append, so it overshoots by
+                // at most one mutation, as a write that a flush is waiting for does
+                if (opGroup.isBlocking() || WriteWouldBlockException.inScope())
                 {
                     allocated(size);
                     return;
