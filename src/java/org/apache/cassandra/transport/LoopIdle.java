@@ -40,6 +40,7 @@ import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.SingleThreadEventExecutor;
 import io.netty.util.internal.ThreadExecutorMap;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE_SPIN_US;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE_TICK_US;
@@ -64,7 +65,7 @@ public final class LoopIdle
     private static final NoSpamLogger noSpamLogger = NoSpamLogger.getLogger(logger, 1, TimeUnit.MINUTES);
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
-    enum Mode { OFF, TIMED, SPIN }
+    enum Mode { OFF, TIMED, SPIN, AUTO }
 
     private static final Counter ticks = Metrics.counter(FACTORY.createMetricName("LoopIdleTicks"));
     private static final Counter spins = Metrics.counter(FACTORY.createMetricName("LoopIdleSpins"));
@@ -86,10 +87,18 @@ public final class LoopIdle
         return Mode.valueOf(LocalizeString.toUpperCaseLocalized(value.trim()));
     }
 
+    /** {@code auto} waits timed only when requests run on the loops. Otherwise the request pools' threads, which spin
+     * briefly before parking, keep the cores out of deep idle, and disabling deep idle did not change the read tail. */
+    @VisibleForTesting
+    static Mode resolve(Mode mode, boolean loopsRunRequests)
+    {
+        return mode != Mode.AUTO ? mode : loopsRunRequests ? Mode.TIMED : Mode.OFF;
+    }
+
     /** The select strategy for native-transport loops, from the startup properties. */
     public static SelectStrategyFactory selectStrategyFactory()
     {
-        Mode mode = mode(CQL_LOOP_IDLE.getString());
+        Mode mode = resolve(mode(CQL_LOOP_IDLE.getString()), CQL_INLINE_READS.getBoolean());
         long tick = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_TICK_US.getLong());
         long warm = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_WARM_US.getLong());
         long spin = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_SPIN_US.getLong());

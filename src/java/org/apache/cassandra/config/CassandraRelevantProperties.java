@@ -235,9 +235,10 @@ public enum CassandraRelevantProperties
      * it replies on its own connections. Read once at startup. */
     CQL_INTERNODE_LOOP_REPLIES("cassandra.tpc.internode_loop_replies", "false"),
     /** How a native-transport event loop waits for work: {@code off} (Netty's default), {@code timed} (bounded sleeps
-     * while the loop has recent work, so its core stays out of deep idle states) or {@code spin} (poll before
-     * sleeping). See {@code org.apache.cassandra.transport.LoopIdle}. Read once at startup. */
-    CQL_LOOP_IDLE("cassandra.tpc.loop_idle", "off"),
+     * while the loop has recent work, so its core stays out of deep idle states), {@code spin} (poll before
+     * sleeping) or {@code auto} (timed when the loops run requests themselves, as with {@link #CQL_INLINE_READS};
+     * otherwise off). See {@code org.apache.cassandra.transport.LoopIdle}. Read once at startup. */
+    CQL_LOOP_IDLE("cassandra.tpc.loop_idle", "auto"),
     /** With {@link #CQL_LOOP_IDLE} {@code spin}, how long a loop polls before it sleeps, in microseconds. */
     CQL_LOOP_IDLE_SPIN_US("cassandra.tpc.loop_idle_spin_us", "200"),
     /** With {@link #CQL_LOOP_IDLE} {@code timed}, the longest a warm loop sleeps, in microseconds. It must stay below the

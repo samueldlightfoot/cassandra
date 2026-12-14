@@ -45,6 +45,7 @@ import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.ScheduledFuture;
 import io.netty.util.internal.ThreadExecutorMap;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,6 +58,7 @@ public class LoopIdleTest
     public void reset()
     {
         CQL_LOOP_IDLE.reset();
+        CQL_INLINE_READS.reset();
     }
 
     @Test
@@ -65,12 +67,26 @@ public class LoopIdleTest
         assertThat(LoopIdle.mode("off")).isEqualTo(LoopIdle.Mode.OFF);
         assertThat(LoopIdle.mode(" TIMED ")).isEqualTo(LoopIdle.Mode.TIMED);
         assertThat(LoopIdle.mode("spin")).isEqualTo(LoopIdle.Mode.SPIN);
+        assertThat(LoopIdle.mode("auto")).isEqualTo(LoopIdle.Mode.AUTO);
         assertThatThrownBy(() -> LoopIdle.mode("poll")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    public void offIsNettysDefault()
+    public void autoIsTimedOnlyWhenLoopsRunRequests()
     {
+        assertThat(LoopIdle.resolve(LoopIdle.Mode.AUTO, true)).isEqualTo(LoopIdle.Mode.TIMED);
+        assertThat(LoopIdle.resolve(LoopIdle.Mode.AUTO, false)).isEqualTo(LoopIdle.Mode.OFF);
+        assertThat(LoopIdle.resolve(LoopIdle.Mode.SPIN, false)).isEqualTo(LoopIdle.Mode.SPIN);
+        assertThat(LoopIdle.resolve(LoopIdle.Mode.OFF, true)).isEqualTo(LoopIdle.Mode.OFF);
+    }
+
+    @Test
+    public void defaultFollowsInlineReads()
+    {
+        assertThat(LoopIdle.selectStrategyFactory()).as("inline reads off").isSameAs(DefaultSelectStrategyFactory.INSTANCE);
+        CQL_INLINE_READS.setBoolean(true);
+        assertThat(LoopIdle.selectStrategyFactory().newSelectStrategy()).isInstanceOf(LoopIdle.Timed.class);
+        CQL_LOOP_IDLE.setString("off");
         assertThat(LoopIdle.selectStrategyFactory()).isSameAs(DefaultSelectStrategyFactory.INSTANCE);
     }
 
