@@ -18,6 +18,7 @@
 package org.apache.cassandra.service;
 
 import java.net.InetAddress;
+import java.nio.channels.spi.SelectorProvider;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
@@ -33,6 +34,7 @@ import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.OutboundConnections;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.LoopIdle;
 import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.transport.Server;
 import org.apache.cassandra.utils.NativeLibrary;
@@ -71,12 +73,12 @@ public class NativeTransportService
         int loops = NativeLoops.count();
         if (useEpoll())
         {
-            workerGroup = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class));
+            workerGroup = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class), LoopIdle.selectStrategyFactory());
             logger.info("Netty using native Epoll event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
         }
         else
         {
-            workerGroup = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class));
+            workerGroup = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class), SelectorProvider.provider(), LoopIdle.selectStrategyFactory());
             logger.info("Netty using Java NIO event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
         }
 

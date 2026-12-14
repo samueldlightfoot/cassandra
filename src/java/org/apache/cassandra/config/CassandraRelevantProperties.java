@@ -234,6 +234,17 @@ public enum CassandraRelevantProperties
      * one-way connection acknowledging every segment alone. Negotiated per connection in the handshake: a peer without
      * it replies on its own connections. Read once at startup. */
     CQL_INTERNODE_LOOP_REPLIES("cassandra.tpc.internode_loop_replies", "false"),
+    /** How a native-transport event loop waits for work: {@code off} (Netty's default), {@code timed} (bounded sleeps
+     * while the loop has recent work, so its core stays out of deep idle states) or {@code spin} (poll before
+     * sleeping). See {@code org.apache.cassandra.transport.LoopIdle}. Read once at startup. */
+    CQL_LOOP_IDLE("cassandra.tpc.loop_idle", "off"),
+    /** With {@link #CQL_LOOP_IDLE} {@code spin}, how long a loop polls before it sleeps, in microseconds. */
+    CQL_LOOP_IDLE_SPIN_US("cassandra.tpc.loop_idle_spin_us", "200"),
+    /** With {@link #CQL_LOOP_IDLE} {@code timed}, the longest a warm loop sleeps, in microseconds. It must stay below the
+     * target residency of the idle states to avoid. */
+    CQL_LOOP_IDLE_TICK_US("cassandra.tpc.loop_idle_tick_us", "200"),
+    /** With {@link #CQL_LOOP_IDLE} {@code timed}, how long after its last work a loop stays warm, in microseconds. */
+    CQL_LOOP_IDLE_WARM_US("cassandra.tpc.loop_idle_warm_us", "2000"),
     /** Number of native-transport event loops, instead of Netty's default of twice the available processors. 0 keeps
      * the default. Ignored when {@link #CQL_NATIVE_LOOP_CPUS} is set. Read once at startup. */
     CQL_NATIVE_LOOPS("cassandra.tpc.native_loops", "0"),
