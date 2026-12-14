@@ -159,6 +159,15 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
             return;
         }
 
+        // Inline writes: an eligible write is coordinated here, sending to its replicas and applying locally without
+        // waiting; the acknowledgements finish it on this loop. Never throws, as above.
+        if (CqlShardRouter.INLINE_WRITES && !isAuthQuery && CqlShardRouter.isInlineWrite(request))
+        {
+            new RequestProcessor(channel, request, forFlusher, backpressure).run();
+            ClientMetrics.instance.markRequestDispatched();
+            return;
+        }
+
         // CQL ingress routing: run a routable prepared single-partition write's coordinate on its owning
         // shard, deleting the loop->NTR handoff (its local apply then runs inline on the owner). Flag-off,
         // ENABLED is false and this collapses to the NTR-pool submit below, byte-identical.

@@ -97,6 +97,7 @@ import org.apache.cassandra.db.SinglePartitionReadCommand;
 import org.apache.cassandra.db.TruncateRequest;
 import org.apache.cassandra.db.WriteThresholds;
 import org.apache.cassandra.db.WriteType;
+import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.db.filter.TombstoneOverwhelmingException;
 import org.apache.cassandra.db.partitions.FilteredPartition;
 import org.apache.cassandra.db.partitions.PartitionIterator;
@@ -150,6 +151,7 @@ import org.apache.cassandra.net.ForwardingInfo;
 import org.apache.cassandra.net.Message;
 import org.apache.cassandra.net.MessageFlag;
 import org.apache.cassandra.net.MessagingService;
+import org.apache.cassandra.net.ParamType;
 import org.apache.cassandra.net.RequestCallback;
 import org.apache.cassandra.net.ResponseLoopRouter;
 import org.apache.cassandra.net.Verb;
@@ -200,9 +202,11 @@ import org.apache.cassandra.tcm.ownership.VersionedEndpoints;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.triggers.TriggerExecutor;
 import org.apache.cassandra.utils.Clock;
 import org.apache.cassandra.utils.FBUtilities;
+import org.apache.cassandra.utils.JVMStabilityInspector;
 import org.apache.cassandra.utils.MBeanWrapper;
 import org.apache.cassandra.utils.MonotonicClock;
 import org.apache.cassandra.utils.NoSpamLogger;
@@ -1403,6 +1407,14 @@ public class StorageProxy implements StorageProxyMBean
     {
         try
         {
+            // An inline write was checked when decoded; the schema may have changed since. Nothing is done yet, so
+            // anything that could wait goes whole to the request pool, where it runs as it always has
+            if (isInlineWriteCoordinator() && !CqlShardRouter.mayCoordinateOnLoop(mutations, consistencyLevel, mutateAtomically))
+            {
+                CqlShardRouter.markInlineWriteFallback();
+                return mutateOffLoop(() -> mutateWithTriggersAsync(mutations, consistencyLevel, mutateAtomically, requestTime, preserveTimestamps));
+            }
+
             if (DatabaseDescriptor.getPartitionDenylistEnabled() && DatabaseDescriptor.getDenylistWritesEnabled())
             {
                 for (final IMutation mutation : mutations)
@@ -1432,7 +1444,14 @@ public class StorageProxy implements StorageProxyMBean
             writeMetricsForLevel(consistencyLevel).mutationSize.update(size);
             if (augmented != null || mutateAtomically || updatesView)
             {
-                mutateAtomically(augmented != null ? augmented : (List<Mutation>) mutations, consistencyLevel, updatesView, requestTime);
+                List<Mutation> atomic = augmented != null ? augmented : (List<Mutation>) mutations;
+                // A view created since the check above: only this blocking tail moves, triggers are not run again
+                if (isInlineWriteCoordinator())
+                    return mutateOffLoop(() -> {
+                        mutateAtomically(atomic, consistencyLevel, updatesView, requestTime);
+                        return ImmediateFuture.success(null);
+                    });
+                mutateAtomically(atomic, consistencyLevel, updatesView, requestTime);
                 return ImmediateFuture.success(null);
             }
             if (consistencyLevel == ConsistencyLevel.ANY)
@@ -1449,6 +1468,36 @@ public class StorageProxy implements StorageProxyMBean
         {
             return ImmediateFuture.failure(t);
         }
+    }
+
+    /** True if this thread is a native-transport event loop coordinating a write ({@link CqlShardRouter#INLINE_WRITES}). */
+    private static boolean isInlineWriteCoordinator()
+    {
+        return CqlShardRouter.INLINE_WRITES && NativeLoops.currentIndex() >= 0;
+    }
+
+    /** Runs {@code write} on the request pool, which may park, with this request's thread-local context. */
+    private static Future<Void> mutateOffLoop(Supplier<Future<Void>> write)
+    {
+        AsyncPromise<Void> result = new AsyncPromise<>();
+        try
+        {
+            Dispatcher.requestExecutor().execute(ExecutorLocals.current(), () -> {
+                try
+                {
+                    write.get().addCallback(ignored -> result.trySuccess(null), result::tryFailure);
+                }
+                catch (Throwable t)
+                {
+                    result.tryFailure(t);
+                }
+            });
+        }
+        catch (Throwable t)
+        {
+            result.tryFailure(t);
+        }
+        return result;
     }
 
     public static void dispatchMutationsWithRetryOnDifferentSystem(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime, PreserveTimestamp preserveTimestamps)
@@ -2371,10 +2420,13 @@ public class StorageProxy implements StorageProxyMBean
             }
         }
 
+        // Queued on the mutation stage, never written here
         if (endpointsToHint != null && requestTime.shouldSendHints())
             submitHint(mutation, EndpointsForToken.copyOf(mutation.key().getToken(), endpointsToHint), responseHandler);
 
-        if (insertLocal)
+        // On an event loop the remote writes are sent first, so they run while the local apply does
+        boolean localOnLoop = insertLocal && stage == Stage.MUTATION && isInlineWriteCoordinator();
+        if (insertLocal && !localOnLoop)
         {
             checkNotNull(localReplica);
             performLocally(stage, localReplica, mutation::apply, responseHandler, mutation, requestTime);
@@ -2390,6 +2442,12 @@ public class StorageProxy implements StorageProxyMBean
             // for each datacenter, send the message to one node to relay the write to other replicas
             for (Collection<Replica> dcTargets : dcGroups.values())
                 sendMessagesToNonlocalDC(message, EndpointsForToken.copyOf(mutation.key().getToken(), dcTargets), responseHandler);
+        }
+
+        if (localOnLoop)
+        {
+            checkNotNull(localReplica);
+            new LoopLocalWrite(localReplica, mutation, responseHandler, requestTime).run();
         }
     }
 
@@ -2484,47 +2542,7 @@ public class StorageProxy implements StorageProxyMBean
 
     private static void performLocally(Stage stage, Replica localReplica, final Runnable runnable, final RequestCallback<?> handler, Object description, Dispatcher.RequestTime requestTime)
     {
-        LocalMutationRunnable localMutationRunnable = new LocalMutationRunnable(localReplica, requestTime)
-        {
-            public void runMayThrow()
-            {
-                try
-                {
-                    MessageParams.reset();
-
-                    boolean trackWriteWarnings = description instanceof Mutation && handler instanceof AbstractWriteResponseHandler && DatabaseDescriptor.getWriteThresholdsEnabled();
-                    if (trackWriteWarnings)
-                        WriteThresholds.checkWriteThresholds((Mutation) description);
-                    runnable.run();
-
-                    handler.onResponse(null);
-                }
-                catch (Exception ex)
-                {
-                    if (!(ex instanceof WriteTimeoutException) && !(ex instanceof RetryOnDifferentSystemException))
-                        logger.error("Failed to apply mutation locally : ", ex);
-                    handler.onFailure(FBUtilities.getBroadcastAddressAndPort(), RequestFailure.forException(ex));
-                }
-                finally
-                {
-                    MessageParams.reset();
-                }
-            }
-
-            @Override
-            public String description()
-            {
-                // description is an Object and toString() called so we do not have to evaluate the Mutation.toString()
-                // unless expliclitly checked
-                return description.toString();
-            }
-
-            @Override
-            protected Verb verb()
-            {
-                return Verb.MUTATION_REQ;
-            }
-        };
+        LocalMutationRunnable localMutationRunnable = new LocalWriteRunnable(localReplica, runnable, handler, description, requestTime);
 
         // Route the local apply to its shard's single-writer executor when routing is on and the
         // mutation is routable; otherwise run it on the mutation stage as before. The same runnable is
@@ -2548,6 +2566,181 @@ public class StorageProxy implements StorageProxyMBean
             }
         }
         stage.maybeExecuteImmediately(localMutationRunnable);
+    }
+
+    /** A local apply that acknowledges {@code handler}, or fails it with what the apply threw. */
+    private static class LocalWriteRunnable extends LocalMutationRunnable
+    {
+        final Runnable runnable;
+        final RequestCallback<?> handler;
+        final Object description;
+
+        LocalWriteRunnable(Replica localReplica, Runnable runnable, RequestCallback<?> handler, Object description, Dispatcher.RequestTime requestTime)
+        {
+            super(localReplica, requestTime);
+            this.runnable = runnable;
+            this.handler = handler;
+            this.description = description;
+        }
+
+        public void runMayThrow()
+        {
+            try
+            {
+                MessageParams.reset();
+
+                boolean trackWriteWarnings = description instanceof Mutation && handler instanceof AbstractWriteResponseHandler && DatabaseDescriptor.getWriteThresholdsEnabled();
+                if (trackWriteWarnings)
+                    WriteThresholds.checkWriteThresholds((Mutation) description);
+                runnable.run();
+
+                handler.onResponse(null);
+            }
+            catch (Exception ex)
+            {
+                failed(ex);
+            }
+            finally
+            {
+                MessageParams.reset();
+            }
+        }
+
+        void failed(Throwable t)
+        {
+            if (!(t instanceof WriteTimeoutException) && !(t instanceof RetryOnDifferentSystemException))
+                logger.error("Failed to apply mutation locally : ", t);
+            handler.onFailure(FBUtilities.getBroadcastAddressAndPort(), RequestFailure.forException(t));
+        }
+
+        @Override
+        public String description()
+        {
+            // description is an Object and toString() called so we do not have to evaluate the Mutation.toString()
+            // unless expliclitly checked
+            return description.toString();
+        }
+
+        @Override
+        protected Verb verb()
+        {
+            return Verb.MUTATION_REQ;
+        }
+    }
+
+    /**
+     * An inline write's local apply. On its event loop it runs inside the write scope: anything that would wait before
+     * the commit log append redoes only this apply on {@code Stage.MUTATION}, never the hints or sends before it; after
+     * the append, the rest continues off the loop and acknowledges from there. Run anywhere else, as a missed deadline's
+     * hint or a redo, it applies as the stage always has.
+     */
+    @VisibleForTesting
+    static final class LoopLocalWrite extends LocalWriteRunnable
+    {
+        private final Mutation mutation;
+
+        LoopLocalWrite(Replica localReplica, Mutation mutation, RequestCallback<?> handler, Dispatcher.RequestTime requestTime)
+        {
+            super(localReplica, mutation::apply, handler, mutation, requestTime);
+            this.mutation = mutation;
+        }
+
+        @Override
+        public void runMayThrow()
+        {
+            if (NativeLoops.currentIndex() < 0)
+            {
+                super.runMayThrow();
+                return;
+            }
+
+            try
+            {
+                MessageParams.reset();
+                if (DatabaseDescriptor.getWriteThresholdsEnabled())
+                    WriteThresholds.checkWriteThresholds(mutation);
+
+                Future<?> applied = null;
+                WriteWouldBlockException gaveUp = null;
+                WriteWouldBlockException.HandOff rest;
+                WriteWouldBlockException.enterScope();
+                try
+                {
+                    // Deferrable, unlike apply(): only that may finish off the loop after its commit log append
+                    applied = mutation.applyFuture();
+                }
+                catch (WriteWouldBlockException e)
+                {
+                    // Caught before any other: a give-up is not a failure
+                    gaveUp = e;
+                }
+                finally
+                {
+                    rest = WriteWouldBlockException.exitScope();
+                }
+
+                if (rest != null)
+                    continueOffLoop(rest);
+                if (gaveUp != null)
+                {
+                    gaveUp.countGiveUp();
+                    CqlShardRouter.markInlineWriteLocalGiveUp();
+                    // execute, not maybeExecuteImmediately, which could run it right here
+                    Stage.MUTATION.execute(this);
+                    return;
+                }
+
+                if (applied.isDone())
+                {
+                    // Before the reset below: the handler reads the write's warnings from MessageParams
+                    if (applied.isSuccess())
+                        handler.onResponse(null);
+                    else
+                        failed(applied.cause());
+                }
+                else
+                {
+                    Map<ParamType, Object> params = MessageParams.capture();
+                    applied.addCallback(ignored -> acknowledge(params), this::failed);
+                }
+            }
+            catch (Exception ex)
+            {
+                failed(ex);
+            }
+            finally
+            {
+                MessageParams.reset();
+            }
+        }
+
+        /** The rest holds the write's op group open, which every flush waits for: it must run. */
+        private static void continueOffLoop(WriteWouldBlockException.HandOff rest)
+        {
+            try
+            {
+                rest.execute(ExecutorLocals.current(), Stage.MUTATION, () -> {});
+            }
+            catch (Throwable t)
+            {
+                JVMStabilityInspector.inspectThrowable(t);
+                logger.error("Could not hand off the rest of a local write", t);
+            }
+        }
+
+        private void acknowledge(Map<ParamType, Object> params)
+        {
+            MessageParams.reset();
+            params.forEach(MessageParams::add);
+            try
+            {
+                handler.onResponse(null);
+            }
+            finally
+            {
+                MessageParams.reset();
+            }
+        }
     }
 
     /**

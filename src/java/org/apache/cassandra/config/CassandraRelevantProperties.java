@@ -221,6 +221,17 @@ public enum CassandraRelevantProperties
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
      * Independent of shard routing. Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
+    /** Coordinate an eligible prepared single-partition write on the native-transport event loop that decoded it,
+     * instead of the request pool: remote replicas are sent first, over the loop's own connections, then the local
+     * replica applies on the loop, giving up to {@code Stage.MUTATION} anything that would wait. Only plain writes
+     * qualify, checked against the live schema per request: no LWT, counters, batches, triggers, views, CDC, read
+     * before write, transactional tables, CL ANY or local system keyspaces; tables on TrieMemtable with no indexes but
+     * non-vector SAI. Anything else takes the request pool as before. Active only with
+     * {@link #CQL_WRITE_RESPONSES_ON_LOOP}, {@link #CQL_INTERNODE_LOOP_CONNECTIONS} and
+     * {@link #CQL_REPLICA_WRITES_ON_LOOP}, and without mutation shard routing; with
+     * {@link #CQL_INTERNODE_LOOP_REPLIES} the acknowledgements come back on the loop that sent the write. Read once at
+     * startup. */
+    CQL_INLINE_WRITES("cassandra.tpc.cql_inline_writes", "false"),
     /** Give each native-transport event loop its own small-message connection to each peer, used for the reads and
      * read replies that loop sends, so sending one costs no hand-off to an internode loop. Other messages, and any
      * read sent while the loop's connection is not established, use the shared connections. Read once at startup. */
@@ -236,8 +247,8 @@ public enum CassandraRelevantProperties
     CQL_INTERNODE_LOOP_REPLIES("cassandra.tpc.internode_loop_replies", "false"),
     /** How a native-transport event loop waits for work: {@code off} (Netty's default), {@code timed} (bounded sleeps
      * while the loop has recent work, so its core stays out of deep idle states), {@code spin} (poll before
-     * sleeping) or {@code auto} (timed when the loops run requests themselves, as with {@link #CQL_INLINE_READS};
-     * otherwise off). See {@code org.apache.cassandra.transport.LoopIdle}. Read once at startup. */
+     * sleeping) or {@code auto} (timed when the loops run requests themselves, as with {@link #CQL_INLINE_READS} or
+     * {@link #CQL_INLINE_WRITES}; otherwise off). See {@code org.apache.cassandra.transport.LoopIdle}. Read once at startup. */
     CQL_LOOP_IDLE("cassandra.tpc.loop_idle", "auto"),
     /** With {@link #CQL_LOOP_IDLE} {@code spin}, how long a loop polls before it sleeps, in microseconds. */
     CQL_LOOP_IDLE_SPIN_US("cassandra.tpc.loop_idle_spin_us", "200"),

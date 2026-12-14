@@ -19,6 +19,7 @@
 package org.apache.cassandra.transport;
 
 import java.nio.ByteBuffer;
+import java.util.Collection;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
@@ -26,30 +27,40 @@ import java.util.concurrent.TimeUnit;
 import com.codahale.metrics.Counter;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.google.common.annotations.VisibleForTesting;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.QueryHandler;
 import org.apache.cassandra.cql3.QueryProcessor;
 import org.apache.cassandra.cql3.functions.Function;
 import org.apache.cassandra.cql3.restrictions.StatementRestrictions;
+import org.apache.cassandra.cql3.statements.BatchStatement;
 import org.apache.cassandra.cql3.statements.ModificationStatement;
 import org.apache.cassandra.cql3.statements.SelectStatement;
+import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.ConsistencyLevel;
 import org.apache.cassandra.db.DecoratedKey;
+import org.apache.cassandra.db.IMutation;
 import org.apache.cassandra.db.Keyspace;
+import org.apache.cassandra.db.Mutation;
 import org.apache.cassandra.db.MutationShardRouting;
+import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.schema.Schema;
 import org.apache.cassandra.schema.SchemaConstants;
 import org.apache.cassandra.schema.TableMetadata;
+import org.apache.cassandra.schema.Views;
 import org.apache.cassandra.service.ClientState;
+import org.apache.cassandra.service.consensus.TransactionalMode;
 import org.apache.cassandra.tcm.ClusterMetadata;
+import org.apache.cassandra.transport.messages.BatchMessage;
 import org.apache.cassandra.transport.messages.ExecuteMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
@@ -58,7 +69,11 @@ import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COOR
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_READ_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_QUORUM_INLINE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
@@ -95,6 +110,9 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * <p>With {@link #QUORUM_INLINE_READS}, QUORUM and LOCAL_QUORUM reads of those shapes run inline too. The event loop
  * does not wait for replicas: the read sends its requests and returns, and the replies resume it on the same loop.
  *
+ * <p>Inline writes ({@link #INLINE_WRITES}) coordinate a plain single-partition write on the event loop that decoded
+ * it. Its exclusions depend on the live schema, so they are checked for every request, never memoized.
+ *
  * <p>Skeleton scope: single-column partition keys only. A composite key needs {@code CompositeType}
  * assembly from the bound components; until that is built such writes fall back (correct, unoptimized).
  */
@@ -127,6 +145,24 @@ public final class CqlShardRouter
     public static final boolean QUORUM_INLINE_READS =
         INLINE_READS && CQL_QUORUM_INLINE_READS.getBoolean() && ASYNC_COORDINATOR_READS.getBoolean();
 
+    /** Coordinate an eligible write on the event loop that decoded it ({@link #isInlineWrite}). Its local apply needs
+     *  the write scope of replica writes on loops; its sends, the loop connections; its acknowledgements, the request's
+     *  loop. Shard routing would apply elsewhere. Read from the properties, not ResponseLoopRouter's constant, whose
+     *  initialization reads this class. Read once at startup. */
+    public static final boolean INLINE_WRITES = CQL_INLINE_WRITES.getBoolean()
+                                                && CQL_WRITE_RESPONSES_ON_LOOP.getBoolean()
+                                                && CQL_INTERNODE_LOOP_CONNECTIONS.getBoolean()
+                                                && CQL_REPLICA_WRITES_ON_LOOP.getBoolean()
+                                                && !MutationShardRouting.ROUTING_ENABLED;
+
+    static
+    {
+        if (CQL_INLINE_WRITES.getBoolean() && !INLINE_WRITES)
+            logger.warn("{} is set but inactive: it needs {}, {} and {}, and no mutation shard routing",
+                        CQL_INLINE_WRITES.getKey(), CQL_WRITE_RESPONSES_ON_LOOP.getKey(),
+                        CQL_INTERNODE_LOOP_CONNECTIONS.getKey(), CQL_REPLICA_WRITES_ON_LOOP.getKey());
+    }
+
     /** Requests whose coordinate was routed to a shard executor at native ingress. */
     private static final Counter routed = Metrics.counter(FACTORY.createMetricName("CqlIngressRouted"));
     /** Requests left on the NTR pool: not an allowlisted single-partition write, unprepared, or an error. */
@@ -137,6 +173,12 @@ public final class CqlShardRouter
     private static final Counter quorumInlineReads = Metrics.counter(FACTORY.createMetricName("CqlQuorumInlineReads"));
     /** The subset of {@link #routed} that were reads. */
     private static final Counter readsRouted = Metrics.counter(FACTORY.createMetricName("CqlIngressReadRouted"));
+    /** Writes coordinated on the event loop that decoded them. */
+    private static final Counter inlineWrites = Metrics.counter(FACTORY.createMetricName("CqlInlineWrites"));
+    /** Writes left on the request pool: ineligible when decoded, or when coordinated with the mutation in hand. */
+    private static final Counter inlineWriteFallbacks = Metrics.counter(FACTORY.createMetricName("CqlInlineWriteFallbacks"));
+    /** Inline writes whose local apply would have waited, so it was redone on {@code Stage.MUTATION}. */
+    private static final Counter inlineWriteLocalGiveUps = Metrics.counter(FACTORY.createMetricName("CqlInlineWriteLocalGiveUps"));
 
     // The invariant part of the predicate (everything derived from the statement's frozen metadata snapshot
     // and fixed CQL shape) is the per-write CPU cost — two isLocalSystemKeyspace scans and a keyspace lookup.
@@ -152,6 +194,14 @@ public final class CqlShardRouter
     public static long readRoutedCount() { return readsRouted.getCount(); }
     public static long inlineReadCount() { return inlineReads.getCount(); }
     public static long quorumInlineReadCount() { return quorumInlineReads.getCount(); }
+    public static long inlineWriteCount() { return inlineWrites.getCount(); }
+    public static long inlineWriteFallbackCount() { return inlineWriteFallbacks.getCount(); }
+    public static long inlineWriteLocalGiveUpCount() { return inlineWriteLocalGiveUps.getCount(); }
+
+    public static void markInlineWriteLocalGiveUp()
+    {
+        inlineWriteLocalGiveUps.inc();
+    }
 
     /**
      * @return the shard to run {@code request}'s coordinate on (its coordinator-local apply then runs
@@ -210,6 +260,148 @@ public final class CqlShardRouter
             noSpamLogger.warn("CQL inline-read check failed; using the NTR pool", t);
             return false;
         }
+    }
+
+    /**
+     * @return true if {@code request} is a write that may be coordinated on the event loop running this, which
+     *         decoded it ({@link #INLINE_WRITES}). Never throws.
+     */
+    public static boolean isInlineWrite(Message.Request request)
+    {
+        if (!INLINE_WRITES)
+            return false;
+
+        try
+        {
+            if (request instanceof BatchMessage)
+                return inlineWriteFallback();
+            if (!(request instanceof ExecuteMessage))
+                return false;
+            // Custom query handlers run arbitrary code in getPrepared/execute
+            if (!(ClientState.getCQLQueryHandler() instanceof QueryProcessor))
+                return false;
+            ExecuteMessage exec = (ExecuteMessage) request;
+            // Policy-neutral lookup, as for reads: a miss re-prepares on the request pool
+            QueryHandler.Prepared prepared = QueryProcessor.getPreparedNoTouch(exec.statementId);
+            if (prepared == null)
+                return false;
+            if (prepared.statement instanceof BatchStatement)
+                return inlineWriteFallback();
+            if (!(prepared.statement instanceof ModificationStatement))
+                return false;
+            // Only a registered loop's thread takes the local apply's non-blocking path
+            if (NativeLoops.currentIndex() < 0 || !mayWriteOnLoop((ModificationStatement) prepared.statement, exec.options.getConsistency()))
+                return inlineWriteFallback();
+            inlineWrites.inc();
+            return true;
+        }
+        catch (Throwable t)
+        {
+            noSpamLogger.warn("CQL inline-write check failed; using the NTR pool", t);
+            return inlineWriteFallback();
+        }
+    }
+
+    /**
+     * True if {@code stmt} at {@code cl} never waits when coordinated on an event loop, against the live schema. LWTs
+     * run Paxos, counters a locked read-modify-write, and list operations by index a read; IN on the key writes
+     * several partitions; a denylist miss reads synchronously; transient replicas may wait to write more replicas.
+     */
+    @VisibleForTesting
+    public static boolean mayWriteOnLoop(ModificationStatement stmt, ConsistencyLevel cl)
+    {
+        if (!isInlineWriteLevel(cl) || stmt.hasConditions() || stmt.isCounter() || stmt.requiresRead() || stmt.isVirtual()
+            || stmt.getRestrictions().keyIsInRelation() || writeDenylistActive())
+            return false;
+
+        TableMetadata metadata = stmt.metadata();
+        if (SchemaConstants.isLocalSystemKeyspace(metadata.keyspace))
+            return false;
+        ColumnFamilyStore cfs = ColumnFamilyStore.getIfExists(metadata.id);
+        return cfs != null && tableMayWriteOnLoop(cfs);
+    }
+
+    /**
+     * As {@link #mayWriteOnLoop}, with the mutations in hand: the schema may have changed since the request was
+     * decoded. A logged batch or a view update writes a batchlog and waits for it; triggers run user code; CL ANY
+     * hints synchronously.
+     */
+    public static boolean mayCoordinateOnLoop(Collection<? extends IMutation> mutations, ConsistencyLevel cl, boolean atomically)
+    {
+        if (atomically || mutations.size() != 1 || !isInlineWriteLevel(cl) || writeDenylistActive())
+            return false;
+        IMutation mutation = mutations.iterator().next();
+        if (!(mutation instanceof Mutation) || SchemaConstants.isLocalSystemKeyspace(mutation.getKeyspaceName()))
+            return false;
+        for (PartitionUpdate update : mutation.getPartitionUpdates())
+        {
+            // The trigger executor reads the update's own metadata
+            if (!update.metadata().triggers.isEmpty())
+                return false;
+            ColumnFamilyStore cfs = ColumnFamilyStore.getIfExists(update.metadata().id);
+            if (cfs == null || !tableMayWriteOnLoop(cfs))
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * True if a write to {@code cfs}, as its schema stands now, can be coordinated and applied on an event loop:
+     * no triggers, views or CDC, not managed by a transaction system, and a table the write scope covers. Only
+     * periodic commit logs let a loop write without waiting for the disk.
+     */
+    private static boolean tableMayWriteOnLoop(ColumnFamilyStore cfs)
+    {
+        TableMetadata metadata = cfs.metadata();
+        if (!metadata.triggers.isEmpty() || metadata.params.cdc || DatabaseDescriptor.isCDCEnabled()
+            || DatabaseDescriptor.getCommitLogSync() != Config.CommitLogSync.periodic
+            || metadata.params.transactionalMode != TransactionalMode.off
+            || metadata.params.transactionalMigrationFrom.isMigrating())
+            return false;
+        Keyspace keyspace = cfs.keyspace;
+        if (keyspace.getReplicationStrategy().hasTransientReplicas())
+            return false;
+        Views views = keyspace.getMetadata().views;
+        if (!views.isEmpty() && views.forTable(metadata.id).iterator().hasNext())
+            return false;
+        return cfs.writesMayRunOnLoop(cfs.getCurrentMemtable());
+    }
+
+    private static boolean isInlineWriteLevel(ConsistencyLevel cl)
+    {
+        if (cl == null)
+            return false;
+        switch (cl)
+        {
+            case ONE:
+            case TWO:
+            case THREE:
+            case QUORUM:
+            case ALL:
+            case LOCAL_QUORUM:
+            case EACH_QUORUM:
+            case LOCAL_ONE:
+                return true;
+            default:
+                // ANY hints synchronously, NODE_LOCAL applies synchronously, serial levels are not for plain writes
+                return false;
+        }
+    }
+
+    private static boolean writeDenylistActive()
+    {
+        return DatabaseDescriptor.getPartitionDenylistEnabled() && DatabaseDescriptor.getDenylistWritesEnabled();
+    }
+
+    public static void markInlineWriteFallback()
+    {
+        inlineWriteFallbacks.inc();
+    }
+
+    private static boolean inlineWriteFallback()
+    {
+        inlineWriteFallbacks.inc();
+        return false;
     }
 
     /**

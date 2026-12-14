@@ -41,6 +41,7 @@ import io.netty.util.concurrent.SingleThreadEventExecutor;
 import io.netty.util.internal.ThreadExecutorMap;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE_SPIN_US;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE_TICK_US;
@@ -98,7 +99,7 @@ public final class LoopIdle
     /** The select strategy for native-transport loops, from the startup properties. */
     public static SelectStrategyFactory selectStrategyFactory()
     {
-        Mode mode = resolve(mode(CQL_LOOP_IDLE.getString()), CQL_INLINE_READS.getBoolean());
+        Mode mode = resolve(mode(CQL_LOOP_IDLE.getString()), CQL_INLINE_READS.getBoolean() || CQL_INLINE_WRITES.getBoolean());
         long tick = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_TICK_US.getLong());
         long warm = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_WARM_US.getLong());
         long spin = TimeUnit.MICROSECONDS.toNanos(CQL_LOOP_IDLE_SPIN_US.getLong());

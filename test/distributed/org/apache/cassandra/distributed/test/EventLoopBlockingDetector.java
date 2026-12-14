@@ -53,8 +53,8 @@ final class EventLoopBlockingDetector
 
     /**
      * Runs {@code body} under JFR and returns blocking events on client event loop threads, except the loop's own
-     * non-blocking reads of its sockets, class loading's jar reads, and the selector's wake-up lock. Warm the path up first, so other first-use
-     * work stays out of the recording.
+     * non-blocking reads of its sockets, class loading's jar reads, the selector's wake-up lock, and test-only reference
+     * tracing. Warm the path up first, so other first-use work stays out of the recording.
      */
     static List<RecordedEvent> onClientLoops(Body body) throws Throwable
     {
@@ -84,7 +84,7 @@ final class EventLoopBlockingDetector
                     continue;
                 if (event.getEventType().getName().equals("jdk.JavaMonitorEnter") && isSelectorWakeup(event))
                     continue;
-                if (isRecorderItself(event))
+                if (isRecorderItself(event) || isRefTrace(event))
                     continue;
                 blocked.add(event);
             }
@@ -116,6 +116,14 @@ final class EventLoopBlockingDetector
         return event.getStackTrace() != null
                && !event.getStackTrace().getFrames().isEmpty()
                && event.getStackTrace().getFrames().get(0).getMethod().getType().getName().startsWith("jdk.jfr.internal.");
+    }
+
+    /** A reference's creation stack, captured only when tests trace references ({@code cassandra.debugrefcount}). */
+    private static boolean isRefTrace(RecordedEvent event)
+    {
+        return event.getStackTrace() != null
+               && event.getStackTrace().getFrames().stream()
+                       .anyMatch(f -> f.getMethod().getType().getName().equals("org.apache.cassandra.utils.concurrent.Ref$Debug"));
     }
 
     private static boolean isNettyNioRead(RecordedEvent event)
