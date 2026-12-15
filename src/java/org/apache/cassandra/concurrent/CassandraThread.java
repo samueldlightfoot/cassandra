@@ -77,6 +77,7 @@ public class CassandraThread extends FastThreadLocalThread
     // final to avoid skipping of the cleanup logic in child classes
     final public void run()
     {
+        ThreadAffinity.unpinCurrentThread();
         try
         {
             super.run();

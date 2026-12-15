@@ -466,6 +466,32 @@ public final class NativeLibrary
         }
     }
 
+    /**
+     * The calling thread's CPUs.
+     * @return null if unsupported (non-Linux, no JNA) or the call failed
+     */
+    public static BitSet tryGetCurrentThreadAffinity()
+    {
+        long[] mask = new long[CPU_SET_LONGS];
+        try
+        {
+            // pid 0 = the calling thread
+            if (wrappedLibrary.callSchedGetaffinity(0, (long) mask.length * Long.BYTES, mask) != 0)
+                return null;
+            BitSet cpus = BitSet.valueOf(mask);
+            return cpus.isEmpty() ? null : cpus;
+        }
+        catch (UnsatisfiedLinkError e)
+        {
+            return null;
+        }
+        catch (RuntimeException e)
+        {
+            logger.warn("Failed to read thread affinity", e);
+            return null;
+        }
+    }
+
     public static boolean isEnabled()
     {
         return REQUIRE;

@@ -185,7 +185,11 @@ public final class ShardExecutors
     {
         PINNED.set(true);
         BitSet cpus = SHARD_CPUS[shard];
-        if (cpus != null && !NativeLibrary.trySetCurrentThreadAffinity(cpus))
+        if (cpus == null)
+            return;
+        if (!ThreadAffinity.recordBeforePinning())
+            logger.warn("Could not read this thread's CPUs; shard {} thread stays unpinned, so the threads it starts do not inherit a pin", shard);
+        else if (!NativeLibrary.trySetCurrentThreadAffinity(cpus))
             logger.warn("Could not pin shard {} thread to CPUs {}; it stays unpinned", shard, cpus);
     }
 

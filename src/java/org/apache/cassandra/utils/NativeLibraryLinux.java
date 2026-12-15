@@ -80,6 +80,7 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
     private static native Pointer strerror(int errnum) throws LastErrorException;
     private static native long getpid() throws LastErrorException;
     private static native int sched_setaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
+    private static native int sched_getaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
 
     public int callMlockall(int flags) throws UnsatisfiedLinkError, RuntimeException
     {
@@ -129,6 +130,11 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
     public int callSchedSetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException
     {
         return sched_setaffinity(pid, cpusetsize, mask);
+    }
+
+    public int callSchedGetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException
+    {
+        return sched_getaffinity(pid, cpusetsize, mask);
     }
 
     public boolean isAvailable()

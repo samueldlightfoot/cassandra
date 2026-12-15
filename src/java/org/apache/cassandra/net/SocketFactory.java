@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.concurrent.ManyToOneConcurrentLinkedQueue;
 import org.apache.cassandra.concurrent.NamedThreadFactory;
+import org.apache.cassandra.concurrent.ThreadAffinity;
 import org.apache.cassandra.config.EncryptionOptions;
 import org.apache.cassandra.locator.InetAddressAndPort;
 import org.apache.cassandra.security.SSLFactory;
@@ -156,7 +157,15 @@ public final class SocketFactory
         EventLoopGroup makeEventLoopGroup(int threadCount, String threadNamePrefix)
         {
             logger.debug("using netty {} event loop for pool prefix {}", name(), threadNamePrefix);
-            return makeEventLoopGroup(threadCount, new DefaultThreadFactory(threadNamePrefix, true));
+            return makeEventLoopGroup(threadCount, new DefaultThreadFactory(threadNamePrefix, true)
+            {
+                @Override
+                protected Thread newThread(Runnable r, String name)
+                {
+                    // Netty starts a loop's thread on first use, which may be on a pinned native-transport loop
+                    return super.newThread(ThreadAffinity.unpinned(r), name);
+                }
+            });
         }
 
         abstract EventLoopGroup makeEventLoopGroup(int threadCount, ThreadFactory threadFactory);

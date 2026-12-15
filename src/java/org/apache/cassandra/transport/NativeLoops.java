@@ -29,6 +29,7 @@ import com.google.common.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.concurrent.ThreadAffinity;
 import org.apache.cassandra.utils.NativeLibrary;
 
 import io.netty.channel.EventLoopGroup;
@@ -111,6 +112,11 @@ public final class NativeLoops
         int[] cpus = cpus(CQL_NATIVE_LOOP_CPUS.getString());
         if (cpus == null)
             return new DefaultThreadFactory(group, Thread.MAX_PRIORITY);
+        if (!ThreadAffinity.recordBeforePinning())
+        {
+            logger.warn("Could not read this thread's CPUs; native-transport loops stay unpinned, so the threads they start do not inherit a pin");
+            return new DefaultThreadFactory(group, Thread.MAX_PRIORITY);
+        }
 
         // Netty creates one long-lived thread per loop, so creation order assigns each loop its own CPU
         AtomicInteger next = new AtomicInteger();
