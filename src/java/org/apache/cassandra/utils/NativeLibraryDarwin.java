@@ -137,6 +137,12 @@ public class NativeLibraryDarwin implements NativeLibraryWrapper
         throw new UnsatisfiedLinkError();
     }
 
+    public long callPreadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws UnsatisfiedLinkError, RuntimeException
+    {
+        // preadv2 is Linux-only
+        throw new UnsatisfiedLinkError();
+    }
+
     public boolean isAvailable()
     {
         return available;

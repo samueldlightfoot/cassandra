@@ -76,9 +76,17 @@ public abstract class BufferManagingRebufferer implements Rebufferer, Rebufferer
     @Override
     public BufferHolder rebuffer(long position)
     {
-        ReadWouldBlockException.checkMayBlock();
+        ReadWouldBlockException.checkMayBlockUnlessNowait();
         offset = alignedPosition(position);
-        source.readChunk(offset, buffer);
+        try
+        {
+            source.readChunk(offset, buffer);
+        }
+        catch (ReadWouldBlockException e)
+        {
+            buffer.limit(0);   // nothing valid was read: a later read must rebuffer again
+            throw e;
+        }
         return this;
     }
 

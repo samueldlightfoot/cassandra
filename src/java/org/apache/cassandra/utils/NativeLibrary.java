@@ -20,6 +20,7 @@ package org.apache.cassandra.utils;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -33,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import org.apache.cassandra.io.FSWriteError;
 import org.apache.cassandra.io.util.File;
 import org.apache.cassandra.io.util.FileInputStreamPlus;
+import org.apache.cassandra.utils.memory.MemoryUtil;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.IGNORE_MISSING_NATIVE_FILE_HINTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.OS_ARCH;
@@ -61,6 +63,15 @@ public final class NativeLibrary
     private static final int MCL_FUTURE;
 
     private static final int ENOMEM = 12;
+    private static final int EINVAL = 22;
+    private static final int ENOSYS = 38;
+    private static final int EOPNOTSUPP = 95;
+    private static final int RWF_NOWAIT = 0x08; /* linux/fs.h */
+
+    /** {@link #tryPreadNowait} could not read without blocking: the caller must not block on it here. */
+    public static final int READ_WOULD_BLOCK = -1;
+    /** Cleared when the kernel or filesystem refuses RWF_NOWAIT; reads then report {@link #READ_WOULD_BLOCK}. */
+    private static volatile boolean preadNowaitWorks = true;
 
     private static final int F_GETFL   = 3;  /* get file status flags */
     private static final int F_SETFL   = 4;  /* set file status flags */
@@ -489,6 +500,43 @@ public final class NativeLibrary
         {
             logger.warn("Failed to read thread affinity", e);
             return null;
+        }
+    }
+
+    /**
+     * Reads {@code dst}'s remaining bytes at {@code position} only from the page cache, never waiting for the device
+     * (preadv2 with RWF_NOWAIT). Leaves {@code dst}'s position alone.
+     *
+     * @param dst a direct buffer ({@link MemoryUtil#isExactlyDirect})
+     * @return the bytes read, short at the end of the file or where the cached data ends; or {@link #READ_WOULD_BLOCK}
+     *         if none could be read without blocking, the call is unsupported, or the read failed (a blocking retry
+     *         reports the error)
+     */
+    public static int tryPreadNowait(int fd, ByteBuffer dst, long position)
+    {
+        if (!preadNowaitWorks)
+            return READ_WOULD_BLOCK;
+        long[] iov = { MemoryUtil.getAddress(dst) + dst.position(), dst.remaining() };
+        try
+        {
+            return (int) wrappedLibrary.callPreadv2(fd, iov, 1, position, RWF_NOWAIT);
+        }
+        catch (UnsatisfiedLinkError e)
+        {
+            preadNowaitWorks = false;
+            return READ_WOULD_BLOCK;
+        }
+        catch (RuntimeException e)
+        {
+            if (!(e instanceof LastErrorException))
+                throw e;
+            int errno = errno(e);
+            if (errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL)
+            {
+                preadNowaitWorks = false;
+                logger.warn("preadv2 with RWF_NOWAIT is not supported (errno {}); reads that miss the chunk cache will give up", errno);
+            }
+            return READ_WOULD_BLOCK;
         }
     }
 

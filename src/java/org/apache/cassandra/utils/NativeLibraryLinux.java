@@ -81,6 +81,8 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
     private static native long getpid() throws LastErrorException;
     private static native int sched_setaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
     private static native int sched_getaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
+    // iov: struct iovec pairs { void *iov_base; size_t iov_len }, both 64-bit here
+    private static native long preadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws LastErrorException;
 
     public int callMlockall(int flags) throws UnsatisfiedLinkError, RuntimeException
     {
@@ -135,6 +137,11 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
     public int callSchedGetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException
     {
         return sched_getaffinity(pid, cpusetsize, mask);
+    }
+
+    public long callPreadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws UnsatisfiedLinkError, RuntimeException
+    {
+        return preadv2(fd, iov, iovcnt, offset, flags);
     }
 
     public boolean isAvailable()

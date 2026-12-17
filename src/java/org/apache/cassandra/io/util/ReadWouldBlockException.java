@@ -27,6 +27,7 @@ import org.apache.cassandra.metrics.DefaultNameFactory;
 import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS_NOWAIT;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
@@ -39,6 +40,8 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 public final class ReadWouldBlockException extends RuntimeException
 {
     public static final boolean ENABLED = SUSPENDABLE_READS.getBoolean();
+    /** In scope, a chunk-cache miss reads from the page cache if it can without blocking ({@link ChannelProxy#read}). */
+    public static final boolean NOWAIT = ENABLED && SUSPENDABLE_READS_NOWAIT.getBoolean();
 
     // Preallocated and stackless: thrown on every chunk-cache miss in scope, so it must cost no allocation.
     public static final ReadWouldBlockException INSTANCE = new ReadWouldBlockException();
@@ -106,6 +109,38 @@ public final class ReadWouldBlockException extends RuntimeException
             throw giveUp();
     }
 
+    /** Throws if this thread must not block on storage, unless its file reads can ask the page cache first. */
+    public static void checkMayBlockUnlessNowait()
+    {
+        if (!NOWAIT)
+            checkMayBlock();
+    }
+
+    /** A read in scope found its bytes in the page cache. */
+    static void countPageCacheRead()
+    {
+        PageCache.reads.inc();
+    }
+
+    /** A read in scope would have waited for the device: gives up. */
+    static ReadWouldBlockException pageCacheMiss()
+    {
+        PageCache.misses.inc();
+        return giveUp();
+    }
+
+    @VisibleForTesting
+    public static long pageCacheReads()
+    {
+        return PageCache.reads.getCount();
+    }
+
+    @VisibleForTesting
+    public static long pageCacheMisses()
+    {
+        return PageCache.misses.getCount();
+    }
+
     /** At the file read itself: reaching it in scope means a path the rebufferer checks miss. Counted, then refused. */
     public static void checkStorageRead()
     {
@@ -120,6 +155,14 @@ public final class ReadWouldBlockException extends RuntimeException
     public static long uncheckedStorageReads()
     {
         return Tripwire.uncheckedStorageReads.getCount();
+    }
+
+    // Registered on first use only, like Tripwire
+    private static final class PageCache
+    {
+        private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
+        static final Counter reads = Metrics.counter(FACTORY.createMetricName("CqlInlineReadPageCacheReads"));
+        static final Counter misses = Metrics.counter(FACTORY.createMetricName("CqlInlineReadPageCacheMisses"));
     }
 
     // Registered on first use only: offline tools read files through this class without a metrics registry to fill.

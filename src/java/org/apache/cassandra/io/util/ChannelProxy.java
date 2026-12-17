@@ -31,6 +31,7 @@ import org.apache.cassandra.io.FSReadError;
 import org.apache.cassandra.utils.NativeLibrary;
 import org.apache.cassandra.utils.concurrent.RefCounted;
 import org.apache.cassandra.utils.concurrent.SharedCloseableImpl;
+import org.apache.cassandra.utils.memory.MemoryUtil;
 
 /**
  * A proxy of a FileChannel that:
@@ -53,6 +54,9 @@ public final class ChannelProxy extends SharedCloseableImpl
     private final File file;
     private final String filePath;
     private final FileChannel channel;
+    private static final int FD_UNKNOWN = -2;
+    // The channel's fd, read on first use in a non-blocking scope; a racing first read only repeats the lookup
+    private int fd = FD_UNKNOWN;
 
     public static FileChannel openChannel(File file, OpenOption... openOptions)
     {
@@ -168,7 +172,8 @@ public final class ChannelProxy extends SharedCloseableImpl
 
     public int read(ByteBuffer buffer, long position)
     {
-        ReadWouldBlockException.checkStorageRead();
+        if (ReadWouldBlockException.inScope())
+            return readIfCached(buffer, position);
         try
         {
             // FIXME: consider wrapping in a while loop
@@ -178,6 +183,35 @@ public final class ChannelProxy extends SharedCloseableImpl
         {
             throw new FSReadError(e, filePath);
         }
+    }
+
+    /**
+     * In a non-blocking scope: the read, if the page cache holds every byte of it; otherwise gives up. A short read
+     * that stops before the end of the file means the rest is not cached, so it gives up too.
+     */
+    private int readIfCached(ByteBuffer buffer, long position)
+    {
+        if (!ReadWouldBlockException.NOWAIT || !MemoryUtil.isExactlyDirect(buffer))
+        {
+            ReadWouldBlockException.checkStorageRead();   // throws: a read path that should have given up earlier
+            throw new AssertionError();
+        }
+        int f = fd;
+        if (f == FD_UNKNOWN)
+            fd = f = NativeLibrary.getfd(channel);
+        int n = f < 0 ? NativeLibrary.READ_WOULD_BLOCK : NativeLibrary.tryPreadNowait(f, buffer, position);
+        if (n < 0)
+            throw ReadWouldBlockException.pageCacheMiss();
+        if (n < buffer.remaining())
+        {
+            if (n == 0 && position >= size())
+                return -1;   // as FileChannel.read at the end of the file
+            if (position + n < size())
+                throw ReadWouldBlockException.pageCacheMiss();
+        }
+        buffer.position(buffer.position() + n);
+        ReadWouldBlockException.countPageCacheRead();
+        return n;
     }
 
     public long transferTo(long position, long count, WritableByteChannel target)

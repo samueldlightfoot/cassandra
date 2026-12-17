@@ -255,13 +255,18 @@ public class ChunkCache implements CacheLoader<ChunkCache.Key, ChunkCache.Buffer
             }
         }
 
-        // getIfPresent, unlike get, never loads and never waits on another thread's load of the same chunk.
+        // getIfPresent, unlike get, never loads and never waits on another thread's load of the same chunk. A miss
+        // reads the chunk from the page cache if it can without blocking, and leaves it out of the cache: inserting
+        // can wait on another thread's load in the same hash bin.
         private Buffer cachedOrThrow(long pageAlignedPos)
         {
-            Buffer buf = cache.getIfPresent(new Key(source, pageAlignedPos));
-            if (buf == null || (buf = buf.reference()) == null)
+            Key key = new Key(source, pageAlignedPos);
+            Buffer buf = cache.getIfPresent(key);
+            if (buf != null && (buf = buf.reference()) != null)
+                return buf;
+            if (!ReadWouldBlockException.NOWAIT)
                 throw ReadWouldBlockException.giveUp();
-            return buf;
+            return load(key);
         }
 
         public void invalidate(long position)

@@ -44,4 +44,5 @@ public interface NativeLibraryWrapper
     long callGetpid() throws UnsatisfiedLinkError, RuntimeException;
     int callSchedSetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException;
     int callSchedGetaffinity(int pid, long cpusetsize, long[] mask) throws UnsatisfiedLinkError, RuntimeException;
+    long callPreadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws UnsatisfiedLinkError, RuntimeException;
 }
