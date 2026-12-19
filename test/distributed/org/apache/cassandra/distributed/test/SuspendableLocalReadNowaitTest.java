@@ -29,7 +29,6 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.io.sstable.format.SSTableReader;
@@ -45,6 +44,7 @@ import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABL
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS_NOWAIT;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.CLUSTERINGS;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.KEYS;
+import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.clearChunkCache;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.cluster;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.driver;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.value;
@@ -53,7 +53,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
-/** Inline reads that miss the chunk cache read from the page cache on the event loop, and give up only past it. */
+/** Inline sstable reads read the page cache on the event loop, and give up only past it, with or without the chunk cache. */
 public class SuspendableLocalReadNowaitTest extends TestBaseImpl
 {
     @Before
@@ -81,24 +81,36 @@ public class SuspendableLocalReadNowaitTest extends TestBaseImpl
     @Test
     public void compressedBti() throws Throwable
     {
-        pageCacheThenDevice("bti", "{'class': 'LZ4Compressor', 'chunk_length_in_kb': 4}");
+        pageCacheThenDevice("bti", "{'class': 'LZ4Compressor', 'chunk_length_in_kb': 4}", "1GiB");
     }
 
     @Test
     public void compressedBig() throws Throwable
     {
-        pageCacheThenDevice("big", "{'class': 'LZ4Compressor', 'chunk_length_in_kb': 4}");
+        pageCacheThenDevice("big", "{'class': 'LZ4Compressor', 'chunk_length_in_kb': 4}", "1GiB");
     }
 
     @Test
     public void uncompressedBti() throws Throwable
     {
-        pageCacheThenDevice("bti", "{'enabled': false}");
+        pageCacheThenDevice("bti", "{'enabled': false}", "1GiB");
     }
 
-    private void pageCacheThenDevice(String format, String compression) throws Throwable
+    @Test
+    public void compressedBigWithoutChunkCache() throws Throwable
     {
-        try (Cluster cluster = cluster(format, "1GiB"); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
+        pageCacheThenDevice("big", "{'class': 'LZ4Compressor', 'chunk_length_in_kb': 4}", null);
+    }
+
+    @Test
+    public void uncompressedBtiWithoutChunkCache() throws Throwable
+    {
+        pageCacheThenDevice("bti", "{'enabled': false}", null);
+    }
+
+    private void pageCacheThenDevice(String format, String compression, String fileCacheSize) throws Throwable
+    {
+        try (Cluster cluster = cluster(format, fileCacheSize); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
         {
             session.execute("CREATE KEYSPACE IF NOT EXISTS ks WITH replication = {'class':'SimpleStrategy','replication_factor':3}");
             session.execute("CREATE TABLE ks.tbl (k int, c int, v int, PRIMARY KEY (k, c)) WITH compression = " + compression);
@@ -107,13 +119,13 @@ public class SuspendableLocalReadNowaitTest extends TestBaseImpl
                 for (int c = 0; c < CLUSTERINGS; c++)
                     session.execute(insert.bind(k, c, value(k, c)).setConsistencyLevel(ConsistencyLevel.ALL));
             cluster.forEach(i -> i.flush("ks"));
-            cluster.get(1).runOnInstance(() -> ChunkCache.instance.clear());
+            cluster.get(1).runOnInstance(() -> clearChunkCache());
 
             // Just written, so the sstables are in the page cache: every read completes on the loop
             long blocked = wouldBlock(cluster), fromPageCache = pageCacheReads(cluster);
             readAll(session);
             assertEquals("page-cache reads must not give up", blocked, wouldBlock(cluster));
-            assertTrue("chunk-cache misses read the page cache", pageCacheReads(cluster) > fromPageCache);
+            assertTrue("sstable reads on the loop read the page cache", pageCacheReads(cluster) > fromPageCache);
             assertEquals(0L, (long) cluster.get(1).callOnInstance(() -> ReadWouldBlockException.uncheckedStorageReads()));
 
             // Out of both caches: the inline reads give up and are redone on the read pool, with the same rows
@@ -121,7 +133,7 @@ public class SuspendableLocalReadNowaitTest extends TestBaseImpl
                 for (SSTableReader sstable : ColumnFamilyStore.getIfExists("ks", "tbl").getLiveSSTables())
                     for (File f : sstable.descriptor.directory.tryList())
                         NativeLibrary.trySkipCache(f.absolutePath(), 0, 0);
-                ChunkCache.instance.clear();
+                clearChunkCache();
             });
             long misses = pageCacheMisses(cluster);
             readAll(session);

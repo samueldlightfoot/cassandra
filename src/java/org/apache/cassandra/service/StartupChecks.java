@@ -86,9 +86,12 @@ import org.apache.cassandra.utils.JavaUtils;
 import org.apache.cassandra.utils.NativeLibrary;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.COM_SUN_MANAGEMENT_JMXREMOTE_PORT;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
 import static org.apache.cassandra.config.CassandraRelevantProperties.IGNORE_KERNEL_BUG_1057843_CHECK;
 import static org.apache.cassandra.config.CassandraRelevantProperties.JAVA_VERSION;
 import static org.apache.cassandra.config.CassandraRelevantProperties.JAVA_VM_NAME;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.utils.Clock.Global.currentTimeMillis;
 import static org.apache.cassandra.utils.LocalizeString.toLowerCaseLocalized;
 
@@ -138,6 +141,7 @@ public class StartupChecks
                                                                       checkLegacyAuthTables,
                                                                       checkKernelParamsForAsyncProfiler,
                                                                       checkCustomCompressionProviders,
+                                                                      checkEventLoopStorageAccess,
                                                                       new DataResurrectionCheck());
 
     public List<StartupCheck> getChecks()
@@ -866,6 +870,38 @@ public class StartupChecks
                     throw new StartupException(StartupException.ERR_WRONG_DISK_STATE,
                                                "Insufficient permissions on directory " + dataDir);
             }
+        }
+    };
+
+    /**
+     * Reads and writes that run on event loops must not touch memory-mapped files: a loop cannot tell whether a mapped
+     * page is resident, and a fault blocks it, and every request queued behind it, until the disk answers.
+     */
+    public static final StartupCheck checkEventLoopStorageAccess = new StartupCheck()
+    {
+        @Override
+        public String name()
+        {
+            return "event_loop_storage_access";
+        }
+
+        @Override
+        public void execute(StartupChecksConfiguration configuration) throws StartupException
+        {
+            if (configuration.isDisabled(name()))
+                return;
+
+            Config.DiskAccessMode data = DatabaseDescriptor.getDiskAccessMode(), index = DatabaseDescriptor.getIndexAccessMode();
+            if (SUSPENDABLE_READS.getBoolean() && (data == Config.DiskAccessMode.mmap || index == Config.DiskAccessMode.mmap))
+                throw new StartupException(StartupException.ERR_WRONG_CONFIG,
+                                           String.format("%s needs disk_access_mode: standard (resolved: data %s, index %s)",
+                                                         SUSPENDABLE_READS.getKey(), data, index));
+
+            Config.DiskAccessMode commitLog = DatabaseDescriptor.getCommitLogWriteDiskAccessMode();
+            if ((CQL_INLINE_WRITES.getBoolean() || CQL_REPLICA_WRITES_ON_LOOP.getBoolean()) && commitLog == Config.DiskAccessMode.mmap)
+                throw new StartupException(StartupException.ERR_WRONG_CONFIG,
+                                           String.format("%s and %s need a commit log that is not memory-mapped, such as commitlog_disk_access_mode: direct (resolved: %s)",
+                                                         CQL_INLINE_WRITES.getKey(), CQL_REPLICA_WRITES_ON_LOOP.getKey(), commitLog));
         }
     };
 

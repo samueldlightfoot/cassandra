@@ -43,6 +43,7 @@ import org.apache.cassandra.net.OutboundConnections;
 import org.apache.cassandra.net.ReplicaWriteLoopRouter;
 import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.utils.FBUtilities;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -58,6 +59,7 @@ import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * Client writes coordinated on node 1's native-transport loops, with every loop flag on, over real Netty on the client
@@ -76,6 +78,7 @@ public abstract class InlineWriteTestBase extends TestBaseImpl
 
     static void startCluster() throws Throwable
     {
+        assumeTrue("writes on event loops need a direct I/O commit log (Linux)", FBUtilities.isLinux);
         // Read once at class-init inside each instance, so they must be set before the instances start
         CQL_INLINE_WRITES.setString("true");
         CQL_WRITE_RESPONSES_ON_LOOP.setString("true");
@@ -91,6 +94,7 @@ public abstract class InlineWriteTestBase extends TestBaseImpl
                               .withInstanceInitializer(ReplicaWriteLoopTestBase.ForcedSyncLag::install)
                               .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
                                                 .set("dynamic_snitch", false)
+                                                .set("commitlog_disk_access_mode", "direct")
                                                 .set("hinted_handoff_enabled", true)
                                                 .set("memtable", Map.of("configurations",
                                                                         Map.of("default", Map.of("class_name", "TrieMemtable")))))

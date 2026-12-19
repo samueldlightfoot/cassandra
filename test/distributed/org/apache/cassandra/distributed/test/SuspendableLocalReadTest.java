@@ -189,6 +189,18 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     }
 
     @Test
+    public void withoutChunkCacheSstableReadsGiveUpInsteadOfBlocking() throws Throwable
+    {
+        try (Cluster cluster = cluster("bti", null); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
+        {
+            populateAndFlush(cluster, session, "");
+            readAll(session, ConsistencyLevel.ONE);
+            assertTrue("inline sstable reads must give up the event loop", wouldBlock(cluster) > 0);
+            assertTrue("and finish on the request pool", cluster.get(1).callOnInstance(() -> StorageProxy.inlineReadsResumedCount()) > 0);
+        }
+    }
+
+    @Test
     public void inactiveWithoutAsyncCoordinatorReads() throws Throwable
     {
         ASYNC_COORDINATOR_READS.setString("false");
@@ -290,7 +302,13 @@ public class SuspendableLocalReadTest extends TestBaseImpl
             for (int c = 0; c < CLUSTERINGS; c++)
                 session.execute(insert.bind(k, c, value(k, c)).setConsistencyLevel(ConsistencyLevel.ALL));
         cluster.forEach(i -> i.flush("ks"));
-        cluster.get(1).runOnInstance(() -> ChunkCache.instance.clear());
+        cluster.get(1).runOnInstance(() -> clearChunkCache());
+    }
+
+    static void clearChunkCache()
+    {
+        if (ChunkCache.instance != null)
+            ChunkCache.instance.clear();
     }
 
     static long wouldBlock(Cluster cluster)
@@ -303,6 +321,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
         return k * 1000 + c;
     }
 
+    /** A null fileCacheSize leaves the chunk cache off, as shipped. */
     static Cluster cluster(String format, String fileCacheSize) throws Throwable
     {
         return cluster(format, fileCacheSize, c -> {});
@@ -311,13 +330,17 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     private static Cluster cluster(String format, String fileCacheSize, Consumer<IInstanceConfig> config) throws Throwable
     {
         return init(Cluster.build(3)
-                           .withConfig(c -> config.accept(c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
-                                             .set("read_request_timeout", "5000ms")
-                                             .set("file_cache_enabled", "true")
-                                             .set("file_cache_size", fileCacheSize)
-                                             .set("disk_access_mode", "standard")
-                                             .set("row_cache_size", "16MiB")
-                                             .set("sstable", Map.of("selected_format", format))))
+                           .withConfig(c -> {
+                               c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
+                                .set("read_request_timeout", "5000ms")
+                                .set("file_cache_enabled", fileCacheSize != null)
+                                .set("disk_access_mode", "standard")
+                                .set("row_cache_size", "16MiB")
+                                .set("sstable", Map.of("selected_format", format));
+                               if (fileCacheSize != null)
+                                   c.set("file_cache_size", fileCacheSize);
+                               config.accept(c);
+                           })
                            .start());
     }
 

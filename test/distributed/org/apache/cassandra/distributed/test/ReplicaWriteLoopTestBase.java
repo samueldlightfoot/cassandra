@@ -62,6 +62,7 @@ import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.schema.Schema;
 import org.apache.cassandra.schema.TableMetadata;
 import org.apache.cassandra.transport.NativeLoops;
+import org.apache.cassandra.utils.FBUtilities;
 
 import io.netty.util.concurrent.EventExecutor;
 
@@ -76,6 +77,7 @@ import static org.apache.cassandra.distributed.api.Feature.NETWORK;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * Replica writes on the native-transport loops of nodes 2 and 3, over real Netty loop connections. Node 1 sends each
@@ -92,6 +94,7 @@ public abstract class ReplicaWriteLoopTestBase extends TestBaseImpl
 
     static void startCluster(String... tables) throws Throwable
     {
+        assumeTrue("writes on event loops need a direct I/O commit log (Linux)", FBUtilities.isLinux);
         // Read once at class-init inside each instance, so they must be set before the instances start
         CQL_REPLICA_WRITES_ON_LOOP.setString("true");
         CQL_INTERNODE_LOOP_CONNECTIONS.setString("true");
@@ -102,6 +105,7 @@ public abstract class ReplicaWriteLoopTestBase extends TestBaseImpl
                               .withInstanceInitializer(ForcedSyncLag::install)
                               .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
                                                 .set("dynamic_snitch", false)
+                                                .set("commitlog_disk_access_mode", "direct")
                                                 .set("materialized_views_enabled", true)
                                                 .set("memtable", Map.of("configurations",
                                                                         Map.of("default", Map.of("class_name", "TrieMemtable")))))

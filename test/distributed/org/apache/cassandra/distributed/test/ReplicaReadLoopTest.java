@@ -76,7 +76,8 @@ public class ReplicaReadLoopTest extends TestBaseImpl
 
         cluster = init(Cluster.build(3)
                               .withConfig(c -> c.with(NATIVE_PROTOCOL, GOSSIP, NETWORK)
-                                                .set("dynamic_snitch", false))
+                                                .set("dynamic_snitch", false)
+                                                .set("disk_access_mode", "standard"))
                               .start());
         // Every request goes to node 1, so replica reads arrive on nodes 2 and 3
         driver = com.datastax.driver.core.Cluster.builder()

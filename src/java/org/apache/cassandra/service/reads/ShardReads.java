@@ -26,11 +26,8 @@ import com.codahale.metrics.Counter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.concurrent.ShardExecutors;
 import org.apache.cassandra.concurrent.Stage;
-import org.apache.cassandra.config.Config.DiskAccessMode;
-import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.ReadCommand;
@@ -108,25 +105,19 @@ public final class ShardReads
     /** Whether inline reads refuse to block on storage. Resolved on the first inline read, when config is loaded. */
     private static final class Suspendable
     {
-        // Without async coordinator reads, the event loop would wait synchronously for the redone read; without
-        // the chunk cache, nothing on disk could ever be read inline.
+        // Without async coordinator reads, the event loop would wait synchronously for the redone read. The chunk
+        // cache is not required: without it (the default) sstable reads give up, or read the page cache with NOWAIT.
         static final boolean ACTIVE = ReadWouldBlockException.ENABLED
-                                      && ASYNC_COORDINATOR_READS.getBoolean()
-                                      && ChunkCache.instance != null;
+                                      && ASYNC_COORDINATOR_READS.getBoolean();
 
         static
         {
             if (ReadWouldBlockException.ENABLED)
             {
-                if (ACTIVE && (DatabaseDescriptor.getDiskAccessMode() == DiskAccessMode.mmap
-                               || DatabaseDescriptor.getIndexAccessMode() == DiskAccessMode.mmap))
-                    logger.warn("Inline reads give up the event loop on any mmapped sstable file (disk_access_mode {}, " +
-                                "index {}): such reads always move to the read pool. Use disk_access_mode: standard.",
-                                DatabaseDescriptor.getDiskAccessMode(), DatabaseDescriptor.getIndexAccessMode());
-                else if (ACTIVE)
+                if (ACTIVE)
                     logger.info("Inline reads give up the event loop instead of blocking on storage");
                 else
-                    logger.warn("{} is set but inactive: it needs {} and the chunk cache",
+                    logger.warn("{} is set but inactive: it needs {}",
                                 SUSPENDABLE_READS.getKey(), ASYNC_COORDINATOR_READS.getKey());
             }
         }

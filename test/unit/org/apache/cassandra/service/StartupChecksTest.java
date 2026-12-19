@@ -58,6 +58,7 @@ import org.apache.cassandra.config.StartupChecksConfiguration;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.Directories;
 import org.apache.cassandra.db.Keyspace;
+import org.apache.cassandra.distributed.shared.WithProperties;
 import org.apache.cassandra.exceptions.ConfigurationException;
 import org.apache.cassandra.exceptions.StartupException;
 import org.apache.cassandra.io.compress.AbstractCompressionProvider;
@@ -76,6 +77,9 @@ import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.SystemInfo;
 
 import static java.util.Collections.singletonList;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
+import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.TEST_INVALID_LEGACY_SSTABLE_ROOT;
 import static org.apache.cassandra.io.util.FileUtils.createTempFile;
 import static org.apache.cassandra.service.DataResurrectionCheck.HEARTBEAT_FILE_CONFIG_PROPERTY;
@@ -294,6 +298,44 @@ public class StartupChecksTest
         finally
         {
             DatabaseDescriptor.setMaxHintWindow(originalHintWindow);
+        }
+    }
+
+    @Test
+    public void eventLoopStorageAccessCheck()
+    {
+        startupChecks = startupChecks.withTest(StartupChecks.checkEventLoopStorageAccess);
+        DiskAccessMode data = DatabaseDescriptor.getDiskAccessMode(), index = DatabaseDescriptor.getIndexAccessMode();
+        DiskAccessMode commitLog = DatabaseDescriptor.getCommitLogWriteDiskAccessMode();
+        try
+        {
+            DatabaseDescriptor.setDiskAccessMode(DiskAccessMode.standard);
+            DatabaseDescriptor.setIndexAccessMode(DiskAccessMode.mmap);
+            DatabaseDescriptor.setCommitLogWriteDiskAccessMode(DiskAccessMode.mmap);
+            verifySuccess(startupChecks);
+
+            try (WithProperties p = new WithProperties().set(SUSPENDABLE_READS, true))
+            {
+                verifyFailure(startupChecks, "disk_access_mode: standard");
+                DatabaseDescriptor.setIndexAccessMode(DiskAccessMode.standard);
+                verifySuccess(startupChecks);
+            }
+            for (CassandraRelevantProperties writesOnLoop : new CassandraRelevantProperties[]{ CQL_INLINE_WRITES, CQL_REPLICA_WRITES_ON_LOOP })
+            {
+                DatabaseDescriptor.setCommitLogWriteDiskAccessMode(DiskAccessMode.mmap);
+                try (WithProperties p = new WithProperties().set(writesOnLoop, true))
+                {
+                    verifyFailure(startupChecks, "commitlog_disk_access_mode: direct");
+                    DatabaseDescriptor.setCommitLogWriteDiskAccessMode(DiskAccessMode.direct);
+                    verifySuccess(startupChecks);
+                }
+            }
+        }
+        finally
+        {
+            DatabaseDescriptor.setDiskAccessMode(data);
+            DatabaseDescriptor.setIndexAccessMode(index);
+            DatabaseDescriptor.setCommitLogWriteDiskAccessMode(commitLog);
         }
     }
 

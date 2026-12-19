@@ -75,7 +75,7 @@ public class InternodeLoopConnectionFallbackTest extends TestBaseImpl
 
         cluster = Cluster.build(3)
                          .withConfig(c -> {
-                             c.with(GOSSIP, NETWORK).set("dynamic_snitch", false);
+                             c.with(GOSSIP, NETWORK).set("dynamic_snitch", false).set("disk_access_mode", "standard");
                              if (c.num() != 3)
                                  c.with(NATIVE_PROTOCOL);
                          })
