@@ -20,6 +20,7 @@ package org.apache.cassandra.service.reads;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 
+import com.codahale.metrics.Timer;
 import com.google.common.base.Preconditions;
 
 import org.slf4j.Logger;
@@ -44,6 +45,8 @@ import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.locator.ReplicaCollection;
 import org.apache.cassandra.locator.ReplicaPlan;
 import org.apache.cassandra.locator.ReplicaPlans;
+import org.apache.cassandra.metrics.ClientMetrics;
+import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.net.Message;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.service.StorageProxy.LocalReadRunnable;
@@ -58,6 +61,7 @@ import org.apache.cassandra.utils.JVMStabilityInspector;
 import static com.google.common.collect.Iterables.all;
 import static java.util.concurrent.TimeUnit.MICROSECONDS;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
+import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 import static org.apache.cassandra.utils.MonotonicClock.Global.preciseTime;
 
 /**
@@ -71,6 +75,8 @@ import static org.apache.cassandra.utils.MonotonicClock.Global.preciseTime;
 public abstract class AbstractReadExecutor
 {
     private static final Logger logger = LoggerFactory.getLogger(AbstractReadExecutor.class);
+    /** How long after its due time a timer-scheduled speculation ran: a busy scheduler delays the retry. */
+    private static final Timer speculationLate = Metrics.timer(new DefaultNameFactory(ClientMetrics.TYPE_NAME).createMetricName("SpeculationLate"));
 
     protected final ReadCoordinator coordinator;
     protected final ReadCommand command;
@@ -317,6 +323,7 @@ public abstract class AbstractReadExecutor
         // Sent from the timer thread, so carry the request's context (tracing) as the blocking path would
         ExecutorLocals locals = ExecutorLocals.current();
         ScheduledFuture<?> scheduled = scheduler.schedule(() -> {
+            speculationLate.update(Math.max(0, preciseTime.now() - at), NANOSECONDS);
             ExecutorLocals previous = locals.get();
             try
             {
