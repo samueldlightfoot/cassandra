@@ -263,7 +263,25 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
             }
         }
 
-        return processRequestAndUpdateMetrics(bytes, header, messageSize, Overload.NONE);
+        return processRequestAndUpdateMetrics(bytes, header, messageSize, Overload.NONE) && !pauseIfLoopFull();
+    }
+
+    private boolean pauseIfLoopFull()
+    {
+        NativeLoopRequestLimit limit = NativeLoopRequestLimit.current();
+        if (limit == null || !limit.full())
+            return false;
+
+        limit.pause(this);
+        if (decoder.isActive())
+            ClientMetrics.instance.pauseConnection();
+        return true;
+    }
+
+    // A task rather than a direct call: the limit is released from inside the Flusher, which must not decode frames
+    void scheduleResume()
+    {
+        channel.eventLoop().execute(this::reactivateDecoder);
     }
 
     private boolean processRequestAndUpdateMetrics(ShareableBytes bytes, Envelope.Header header, int messageSize, Overload backpressure)
@@ -389,6 +407,12 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
         try
         {
             message = messageDecoder.decode(channel, request);
+            NativeLoopRequestLimit limit = NativeLoopRequestLimit.current();
+            if (limit != null)
+            {
+                limit.acquire();
+                request.loopLimit = limit;
+            }
             dispatcher.dispatch(channel, message, this::toFlushItem, backpressure);
             
             // sucessfully delivered a CQL message to the execution
@@ -398,6 +422,7 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
         }
         catch (Exception e)
         {
+            releaseLoopLimit(request);
             if (message != null)
                 request.release();
 
@@ -500,9 +525,21 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
     @Override
     public void cleanup(Flusher.FlushItem<Envelope> flushItem)
     {
+        releaseLoopLimit(flushItem.request);
         release(flushItem.request.header);
         flushItem.request.release();
         flushItem.response.release();
+    }
+
+    // Cleared on release, so a request whose dispatch failed after hand-off is not released twice
+    private static void releaseLoopLimit(Envelope request)
+    {
+        NativeLoopRequestLimit limit = request.loopLimit;
+        if (limit != null)
+        {
+            request.loopLimit = null;
+            limit.release();
+        }
     }
 
     private void release(Envelope.Header header)
@@ -666,27 +703,27 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
 
     private void scheduleConnectionWakeupTask(long waitLength, TimeUnit unit)
     {
-        channel.eventLoop().schedule(() ->
-                                     {
-                                         try
-                                         {
-                                             // We might have already reactivated via another wake task.
-                                             if (!decoder.isActive())
-                                             {
-                                                 decoder.reactivate();
+        channel.eventLoop().schedule(this::reactivateDecoder, waitLength, unit);
+    }
 
-                                                 // Only update the relevant metric if we've actually activated.
-                                                 if (decoder.isActive())
-                                                     ClientMetrics.instance.unpauseConnection();
-                                             }
-                                         }
-                                         catch (Throwable t)
-                                         {
-                                             fatalExceptionCaught(t);
-                                         }
-                                     },
-                                     waitLength,
-                                     unit);
+    private void reactivateDecoder()
+    {
+        try
+        {
+            // We might have already reactivated via another wake task.
+            if (!decoder.isActive())
+            {
+                decoder.reactivate();
+
+                // Only update the relevant metric if we've actually activated.
+                if (decoder.isActive())
+                    ClientMetrics.instance.unpauseConnection();
+            }
+        }
+        catch (Throwable t)
+        {
+            fatalExceptionCaught(t);
+        }
     }
 
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")

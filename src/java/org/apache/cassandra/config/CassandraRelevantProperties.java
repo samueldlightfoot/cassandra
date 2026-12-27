@@ -267,6 +267,10 @@ public enum CassandraRelevantProperties
     /** Percent of each native-transport loop iteration given to socket I/O, Netty's ioRatio; queued tasks get time in
      * proportion. 100 runs every queued task after each I/O pass, however long that takes. Read once at startup. */
     CQL_NATIVE_LOOP_IO_RATIO("cassandra.tpc.native_loop_io_ratio", "50"),
+    /** Most client requests in flight on one native-transport loop; past it the loop stops reading its connections
+     * until half have been answered. 0 turns the cap off. Applies only when reads or writes run inline on the loops
+     * ({@link #CQL_INLINE_READS}, {@link #CQL_INLINE_WRITES}). Read once at startup. */
+    CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT("cassandra.tpc.native_loop_max_requests_in_flight", "64"),
     /** Place each client connection on native-transport event loop (source port mod loop count), so a client that
      * picks its source ports, as a shard-aware driver does, decides which loop serves each connection and can give
      * every loop an equal share. Unset or false keeps Netty's round-robin placement. Read once at startup. */

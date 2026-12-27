@@ -45,6 +45,8 @@ public class Envelope
 
     public final Header header;
     public final ByteBuf body;
+    // The loop limit this request was counted against, until its response releases it
+    NativeLoopRequestLimit loopLimit;
 
     /**
      * An on-wire message envelope consists of a header and a body.
