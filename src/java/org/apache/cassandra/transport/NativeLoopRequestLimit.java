@@ -120,6 +120,12 @@ public final class NativeLoopRequestLimit
         return paused.size();
     }
 
+    /** @return the cap in force, 0 when off */
+    public static int effectiveCap()
+    {
+        return ENABLED ? CAP : 0;
+    }
+
     public static long pauseCount()
     {
         return pauses.getCount();
