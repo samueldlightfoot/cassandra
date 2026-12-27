@@ -264,6 +264,9 @@ public enum CassandraRelevantProperties
      * CPUs or a-b ranges, e.g. {@code 4-31}). The loop count becomes the number of CPUs listed. Unset leaves loops
      * unpinned. Read once at startup. */
     CQL_NATIVE_LOOP_CPUS("cassandra.tpc.native_loop_cpus"),
+    /** Percent of each native-transport loop iteration given to socket I/O, Netty's ioRatio; queued tasks get time in
+     * proportion. 100 runs every queued task after each I/O pass, however long that takes. Read once at startup. */
+    CQL_NATIVE_LOOP_IO_RATIO("cassandra.tpc.native_loop_io_ratio", "50"),
     /** Place each client connection on native-transport event loop (source port mod loop count), so a client that
      * picks its source ports, as a shard-aware driver does, decides which loop serves each connection and can give
      * every loop an equal share. Unset or false keeps Netty's round-robin placement. Read once at startup. */

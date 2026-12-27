@@ -40,12 +40,12 @@ import org.apache.cassandra.transport.Server;
 import org.apache.cassandra.utils.NativeLibrary;
 
 import io.netty.channel.EventLoopGroup;
-import io.netty.channel.MultithreadEventLoopGroup;
 import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollEventLoopGroup;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.util.Version;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_IO_RATIO;
 import static org.apache.cassandra.config.CassandraRelevantProperties.NATIVE_EPOLL_ENABLED;
 
 /**
@@ -71,15 +71,20 @@ public class NativeTransportService
             return;
 
         int loops = NativeLoops.count();
+        int ioRatio = CQL_NATIVE_LOOP_IO_RATIO.getInt();
         if (useEpoll())
         {
-            workerGroup = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class), LoopIdle.selectStrategyFactory());
-            logger.info("Netty using native Epoll event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
+            EpollEventLoopGroup group = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class), LoopIdle.selectStrategyFactory());
+            group.setIoRatio(ioRatio);
+            workerGroup = group;
+            logger.info("Netty using native Epoll event loop ({} loops, native_loop_io_ratio={})", group.executorCount(), ioRatio);
         }
         else
         {
-            workerGroup = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class), SelectorProvider.provider(), LoopIdle.selectStrategyFactory());
-            logger.info("Netty using Java NIO event loop ({} loops)", ((MultithreadEventLoopGroup) workerGroup).executorCount());
+            NioEventLoopGroup group = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class), SelectorProvider.provider(), LoopIdle.selectStrategyFactory());
+            group.setIoRatio(ioRatio);
+            workerGroup = group;
+            logger.info("Netty using Java NIO event loop ({} loops, native_loop_io_ratio={})", group.executorCount(), ioRatio);
         }
 
         NativeLoops.register(workerGroup);
