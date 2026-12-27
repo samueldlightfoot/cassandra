@@ -109,6 +109,8 @@ public class OutboundConnections
     private static final Counter loopFlushedMessages = Metrics.counter(FACTORY.createMetricName("LoopConnectionFlushedMessages"));
     private static final Counter smallFlushes = Metrics.counter(FACTORY.createMetricName("SmallConnectionFlushes"));
     private static final Counter smallFlushedMessages = Metrics.counter(FACTORY.createMetricName("SmallConnectionFlushedMessages"));
+    /** Messages dropped because a loop connection's queue share and its peer's reserve were both full. */
+    private static final Counter loopOverloads = Metrics.counter(FACTORY.createMetricName("LoopConnectionOverloads"));
     /** Loop connection attempts made from an unsteered source port, after steered ports repeatedly failed to bind. */
     private static final Counter loopSteerMisses = Metrics.counter(FACTORY.createMetricName("LoopConnectionSteerMisses"));
 
@@ -428,6 +430,11 @@ public class OutboundConnections
     static void recordSteerMiss()
     {
         loopSteerMisses.inc();
+    }
+
+    static void recordLoopOverload()
+    {
+        loopOverloads.inc();
     }
 
     static void recordFlush(boolean loopConnection, ConnectionType type, int messages)

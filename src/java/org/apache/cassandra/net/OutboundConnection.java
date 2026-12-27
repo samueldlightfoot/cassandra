@@ -484,6 +484,8 @@ public class OutboundConnection
     private void onOverloaded(Message<?> message)
     {
         overloadedCountUpdater.incrementAndGet(this);
+        if (loopIndex >= 0)
+            OutboundConnections.recordLoopOverload();
         
         int canonicalSize = canonicalSize(message);
         overloadedBytesUpdater.addAndGet(this, canonicalSize);
