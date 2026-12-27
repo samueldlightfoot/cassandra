@@ -30,6 +30,7 @@ import java.util.function.Function;
 
 import com.carrotsearch.hppc.ObjectObjectHashMap;
 import com.codahale.metrics.Counter;
+import com.codahale.metrics.Gauge;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 
@@ -50,6 +51,7 @@ import org.apache.cassandra.utils.concurrent.UncheckedInterruptedException;
 import io.netty.channel.EventLoop;
 import io.netty.util.concurrent.EventExecutor;
 import io.netty.util.concurrent.Future; // checkstyle: permit this import
+import io.netty.util.concurrent.SingleThreadEventExecutor;
 
 import static java.lang.Math.max;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
@@ -111,6 +113,18 @@ public class OutboundConnections
     private static final Counter smallFlushedMessages = Metrics.counter(FACTORY.createMetricName("SmallConnectionFlushedMessages"));
     /** Messages dropped because a loop connection's queue share and its peer's reserve were both full. */
     private static final Counter loopOverloads = Metrics.counter(FACTORY.createMetricName("LoopConnectionOverloads"));
+    /*
+     * Work queued but not done, summed over the node: tasks waiting on the native-transport loops, messages and bytes
+     * waiting on loop connections, and requests awaiting replies. Zero while no loops run, so reading them cannot
+     * start messaging.
+     */
+    static
+    {
+        Metrics.register(FACTORY.createMetricName("LoopPendingTasks"), (Gauge<Long>) OutboundConnections::loopPendingTasks);
+        Metrics.register(FACTORY.createMetricName("LoopConnectionPendingMessages"), (Gauge<Long>) () -> loopConnectionPending(false));
+        Metrics.register(FACTORY.createMetricName("LoopConnectionPendingBytes"), (Gauge<Long>) () -> loopConnectionPending(true));
+        Metrics.register(FACTORY.createMetricName("PendingCallbacks"), (Gauge<Long>) () -> NativeLoops.loops() == null ? 0L : MessagingService.instance().callbacks.size());
+    }
     /** Loop connection attempts made from an unsteered source port, after steered ports repeatedly failed to bind. */
     private static final Counter loopSteerMisses = Metrics.counter(FACTORY.createMetricName("LoopConnectionSteerMisses"));
 
@@ -430,6 +444,37 @@ public class OutboundConnections
     static void recordSteerMiss()
     {
         loopSteerMisses.inc();
+    }
+
+    private static long loopPendingTasks()
+    {
+        EventExecutor[] loops = NativeLoops.loops();
+        long sum = 0;
+        if (loops != null)
+            for (EventExecutor loop : loops)
+                if (loop instanceof SingleThreadEventExecutor)
+                    sum += ((SingleThreadEventExecutor) loop).pendingTasks();
+        return sum;
+    }
+
+    private static long loopConnectionPending(boolean bytes)
+    {
+        if (NativeLoops.loops() == null)
+            return 0;
+        long sum = 0;
+        for (OutboundConnections peer : MessagingService.instance().channelManagers.values())
+        {
+            LoopConnections current = peer.loopConnections;
+            if (current == null)
+                continue;
+            for (int i = 0; i < current.connections.length(); i++)
+            {
+                OutboundConnection c = current.connections.get(i);
+                if (c != null)
+                    sum += bytes ? c.pendingBytes() : c.pendingCount();
+            }
+        }
+        return sum;
     }
 
     static void recordLoopOverload()

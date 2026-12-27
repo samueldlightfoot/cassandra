@@ -63,6 +63,11 @@ public class RequestCallbacks implements OutboundMessageCallbacks
     private final ScheduledExecutorPlus executor = executorFactory().scheduled("Callback-Map-Reaper", DISCARD);
     private final ConcurrentMap<CallbackKey, CallbackInfo> callbacks = new ConcurrentHashMap<>();
 
+    int size()
+    {
+        return callbacks.size();
+    }
+
     RequestCallbacks(MessagingService messagingService)
     {
         this.messagingService = messagingService;
