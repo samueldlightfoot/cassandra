@@ -58,10 +58,12 @@ import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.JVMStabilityInspector;
+import org.apache.cassandra.utils.NoSpamLogger;
 
 import static com.google.common.collect.Iterables.all;
 import static java.util.concurrent.TimeUnit.MICROSECONDS;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 import static org.apache.cassandra.utils.MonotonicClock.Global.preciseTime;
 
@@ -345,7 +347,8 @@ public abstract class AbstractReadExecutor
             {
                 // The read still completes, by another response or its deadline
                 JVMStabilityInspector.inspectThrowable(t);
-                logger.warn("Speculative read retry failed", t);
+                // Rate-limited: runs on an event loop, and system.log's appenders write synchronously
+                NoSpamLogger.log(logger, NoSpamLogger.Level.WARN, 1, SECONDS, "Speculative read retry failed", t);
             }
             finally
             {
