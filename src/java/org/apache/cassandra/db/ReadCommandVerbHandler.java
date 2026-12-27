@@ -17,6 +17,8 @@
  */
 package org.apache.cassandra.db;
 
+import java.util.concurrent.TimeUnit;
+
 import com.google.common.base.Preconditions;
 
 import org.slf4j.Logger;
@@ -46,6 +48,7 @@ import org.apache.cassandra.tcm.ClusterMetadataService;
 import org.apache.cassandra.tcm.Epoch;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.utils.FBUtilities;
+import org.apache.cassandra.utils.NoSpamLogger;
 
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.apache.cassandra.exceptions.RequestFailureReason.RETRY_ON_DIFFERENT_TRANSACTION_SYSTEM;
@@ -130,7 +133,8 @@ public class ReadCommandVerbHandler implements IVerbHandler<ReadCommand>
         }
         catch (QueryCancelledException e)
         {
-            logger.debug("Query cancelled (timeout)", e);
+            // Rate-limited: replica reads can run on an event loop, and the debug appender blocks its caller when full
+            NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "Query cancelled (timeout)", e);
             response = null;
             Preconditions.checkState(!command.isCompleted(), "Read marked as completed despite being aborted by timeout to table %s", command.metadata());
         }

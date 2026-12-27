@@ -54,6 +54,7 @@ import org.apache.cassandra.service.reads.thresholds.WarningsSnapshot;
 import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.utils.NoSpamLogger;
 import org.apache.cassandra.utils.concurrent.AsyncPromise;
 import org.apache.cassandra.utils.concurrent.Condition;
 import org.apache.cassandra.utils.concurrent.Future;
@@ -220,8 +221,10 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
         }
         else if (logger.isDebugEnabled())
         {
+            // Rate-limited: async reads end here on an event loop, and the debug appender blocks its caller when full
             String gotData = received > 0 ? (resolver.isDataPresent() ? " (including data)" : " (only digests)") : "";
-            logger.debug("{}; received {} of {} responses{}", !timedout ? "Failed" : "Timed out", received, replicaPlan().readQuorum(), gotData);
+            NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "{}; received {} of {} responses{}",
+                             !timedout ? "Failed" : "Timed out", received, replicaPlan().readQuorum(), gotData);
         }
 
         if (snapshot != null)
