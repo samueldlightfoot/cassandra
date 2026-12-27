@@ -687,6 +687,12 @@ public enum CassandraRelevantProperties
      * Validates names of to-be-taken snapshots, defaults to true.
      */
     SNAPSHOT_NAME_VALIDATION("cassandra.snapshot.validation", "true"),
+    /** Caps a table's speculative read retries at this fraction of its reads per second (on top of
+     * {@link #SPECULATIVE_RETRY_BUDGET_MIN_PER_SECOND}), so retries cannot multiply replica reads when a replica
+     * slows. 0 disables the cap. Applies to percentile and fixed-delay speculation, not ALWAYS. Read once at startup. */
+    SPECULATIVE_RETRY_BUDGET("cassandra.speculative_retry_budget", "0"),
+    /** Speculative retries per table per second always allowed under {@link #SPECULATIVE_RETRY_BUDGET}. */
+    SPECULATIVE_RETRY_BUDGET_MIN_PER_SECOND("cassandra.speculative_retry_budget_min_per_second", "10"),
     SSL_ENABLE("ssl.enable"),
     SSL_STORAGE_PORT("cassandra.ssl_storage_port"),
     START_GOSSIP("cassandra.start_gossip", "true"),

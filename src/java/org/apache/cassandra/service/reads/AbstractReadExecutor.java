@@ -20,6 +20,7 @@ package org.apache.cassandra.service.reads;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 
+import com.codahale.metrics.Counter;
 import com.codahale.metrics.Timer;
 import com.google.common.base.Preconditions;
 
@@ -77,6 +78,13 @@ public abstract class AbstractReadExecutor
     private static final Logger logger = LoggerFactory.getLogger(AbstractReadExecutor.class);
     /** How long after its due time a timer-scheduled speculation ran: a busy scheduler delays the retry. */
     private static final Timer speculationLate = Metrics.timer(new DefaultNameFactory(ClientMetrics.TYPE_NAME).createMetricName("SpeculationLate"));
+    /** Speculative retries not sent because their table's {@link SpeculationBudget} was spent. */
+    private static final Counter speculationsOverBudget = Metrics.counter(new DefaultNameFactory(ClientMetrics.TYPE_NAME).createMetricName("SpeculationsOverBudget"));
+
+    public static long speculationsOverBudgetCount()
+    {
+        return speculationsOverBudget.getCount();
+    }
 
     protected final ReadCoordinator coordinator;
     protected final ReadCommand command;
@@ -447,6 +455,7 @@ public abstract class AbstractReadExecutor
             // preferred by the snitch, we do an extra data read to start with against a replica more
             // likely to respond; better to let RR fail than the entire query.
             super(coordinator, cfs, command, replicaPlan, replicaPlan.readQuorum() < replicaPlan.contacts().size() ? 2 : 1, requestTime);
+            cfs.speculationBudget.onRead();
         }
 
         public void maybeTryAdditionalReplicas()
@@ -464,6 +473,11 @@ public abstract class AbstractReadExecutor
         @Override
         void speculate()
         {
+            if (!cfs.speculationBudget.tryAcquire())
+            {
+                speculationsOverBudget.inc();
+                return;
+            }
             //Handle speculation stats first in case the callback fires immediately
             cfs.metric.speculativeRetries.inc();
             speculated = true;
