@@ -33,6 +33,8 @@ import org.apache.cassandra.utils.concurrent.RefCounted;
 import org.apache.cassandra.utils.concurrent.SharedCloseableImpl;
 import org.apache.cassandra.utils.memory.MemoryUtil;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.NOWAIT_READS_KNOWN_LENGTH;
+
 /**
  * A proxy of a FileChannel that:
  *
@@ -44,6 +46,8 @@ import org.apache.cassandra.utils.memory.MemoryUtil;
  */
 public final class ChannelProxy extends SharedCloseableImpl
 {
+    public static final boolean KNOWN_LENGTH = NOWAIT_READS_KNOWN_LENGTH.getBoolean();
+
 
     public enum IOMode
     {
@@ -172,8 +176,17 @@ public final class ChannelProxy extends SharedCloseableImpl
 
     public int read(ByteBuffer buffer, long position)
     {
+        return read(buffer, position, -1);
+    }
+
+    /**
+     * @param knownLength the file length the caller already holds, or -1. In a non-blocking scope it replaces
+     *                    {@link #size()}, whose lock every reader of this file shares.
+     */
+    public int read(ByteBuffer buffer, long position, long knownLength)
+    {
         if (ReadWouldBlockException.inScope())
-            return readIfCached(buffer, position);
+            return readIfCached(buffer, position, KNOWN_LENGTH && knownLength >= 0 ? knownLength : -1);
         try
         {
             // FIXME: consider wrapping in a while loop
@@ -189,7 +202,7 @@ public final class ChannelProxy extends SharedCloseableImpl
      * In a non-blocking scope: the read, if the page cache holds every byte of it; otherwise gives up. A short read
      * that stops before the end of the file means the rest is not cached, so it gives up too.
      */
-    private int readIfCached(ByteBuffer buffer, long position)
+    private int readIfCached(ByteBuffer buffer, long position, long knownLength)
     {
         if (!ReadWouldBlockException.NOWAIT || !MemoryUtil.isExactlyDirect(buffer))
         {
@@ -204,9 +217,10 @@ public final class ChannelProxy extends SharedCloseableImpl
             throw ReadWouldBlockException.pageCacheMiss();
         if (n < buffer.remaining())
         {
-            if (n == 0 && position >= size())
+            long length = knownLength >= 0 ? knownLength : size();
+            if (n == 0 && position >= length)
                 return -1;   // as FileChannel.read at the end of the file
-            if (position + n < size())
+            if (position + n < length)
                 throw ReadWouldBlockException.pageCacheMiss();
         }
         buffer.position(buffer.position() + n);

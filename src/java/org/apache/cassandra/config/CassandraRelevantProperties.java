@@ -539,6 +539,9 @@ public enum CassandraRelevantProperties
      * This is an optimization used in unit tests becuase we never restart a node there. The only node is stopoped
      * when the JVM terminates. Therefore, we can use such optimization and not wait unnecessarily. */
     NON_GRACEFUL_SHUTDOWN("cassandra.test.messagingService.nonGracefulShutdown"),
+    /** Non-blocking sstable reads that come back short compare against the length the reader already holds instead
+     * of asking the file, whose size lock every reader of that file shares. Read once at startup. */
+    NOWAIT_READS_KNOWN_LENGTH("cassandra.tpc.nowait_reads_known_length", "true"),
     /** for specific tests */
     /** This property indicates whether disable_mbean_registration is true */
     ORG_APACHE_CASSANDRA_DISABLE_MBEAN_REGISTRATION("org.apache.cassandra.disable_mbean_registration"),

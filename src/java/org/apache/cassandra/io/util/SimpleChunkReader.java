@@ -38,7 +38,7 @@ class SimpleChunkReader extends AbstractReaderFileProxy implements ChunkReader
     public void readChunk(long position, ByteBuffer buffer)
     {
         buffer.clear();
-        channel.read(buffer, position);
+        channel.read(buffer, position, fileLength);
         buffer.flip();
     }
 

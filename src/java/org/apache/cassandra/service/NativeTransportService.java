@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import org.apache.cassandra.auth.AuthenticatedUser;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.config.EncryptionOptions;
+import org.apache.cassandra.io.util.ChannelProxy;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.OutboundConnections;
@@ -78,14 +79,14 @@ public class NativeTransportService
             EpollEventLoopGroup group = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class), LoopIdle.selectStrategyFactory());
             group.setIoRatio(ioRatio);
             workerGroup = group;
-            logger.info("Netty using native Epoll event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap());
+            logger.info("Netty using native Epoll event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH);
         }
         else
         {
             NioEventLoopGroup group = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class), SelectorProvider.provider(), LoopIdle.selectStrategyFactory());
             group.setIoRatio(ioRatio);
             workerGroup = group;
-            logger.info("Netty using Java NIO event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap());
+            logger.info("Netty using Java NIO event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH);
         }
 
         NativeLoops.register(workerGroup);
