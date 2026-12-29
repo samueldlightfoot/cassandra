@@ -33,7 +33,6 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
-import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.QueryHandler;
 import org.apache.cassandra.cql3.QueryProcessor;
 import org.apache.cassandra.cql3.functions.Function;
@@ -90,7 +89,7 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * it. Its exclusions depend on the live schema, so they are checked for every request, never memoized.
  *
  * <p>Skeleton scope: single-column partition keys only. A composite key needs {@code CompositeType}
- * assembly from the bound components; until that is built such writes fall back (correct, unoptimized).
+ * assembly from the bound components; until that is built such reads fall back (correct, unoptimized).
  */
 public final class CqlShardRouter
 {
@@ -138,12 +137,12 @@ public final class CqlShardRouter
     /** Inline writes whose local apply would have waited, so it was redone on {@code Stage.MUTATION}. */
     private static final Counter inlineWriteLocalGiveUps = Metrics.counter(FACTORY.createMetricName("CqlInlineWriteLocalGiveUps"));
 
-    // The invariant part of the predicate (everything derived from the statement's frozen metadata snapshot
-    // and fixed CQL shape) is the per-write CPU cost — two isLocalSystemKeyspace scans and a keyspace lookup.
-    // Memoize it per statement. Weak keys: the entry is collected once the statement is GC'd after the
+    // The invariant part of the read predicate (everything derived from the statement's frozen metadata snapshot
+    // and fixed CQL shape) costs an isLocalSystemKeyspace scan and a keyspace lookup per request. Memoize it per
+    // statement. Weak keys: the entry is collected once the statement is GC'd after the
     // prepared-statement cache evicts it, and any table schema change re-prepares to a NEW statement object,
     // so a stale metadata snapshot can never be served. The value never references the statement key.
-    private static final Cache<CQLStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
+    private static final Cache<SelectStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
 
     private CqlShardRouter() {}
 
@@ -169,11 +168,11 @@ public final class CqlShardRouter
 
         try
         {
-            Target target = resolve(request, false, true, true);
-            if (target == null)
+            InlineRead read = resolve(request);
+            if (read == null)
                 return false;
             inlineReads.inc();
-            if (target.quorum)
+            if (read == InlineRead.QUORUM)
                 quorumInlineReads.inc();
             return true;
         }
@@ -327,11 +326,10 @@ public final class CqlShardRouter
     }
 
     /**
-     * The routable target of {@code request}: a prepared single-partition write (if {@code writes}) or read (if
-     * {@code reads}) passing every gate, with its decoded partition key; null otherwise. May throw (e.g. the
-     * OptionsWithNames named-value assertion) — callers on the netty loop must catch.
+     * Whether {@code request} is a prepared single-partition read that may run inline, and at which level; null if it
+     * may not. May throw (e.g. the OptionsWithNames named-value assertion) — callers on the netty loop must catch.
      */
-    private static Target resolve(Message.Request request, boolean writes, boolean reads, boolean inline)
+    private static InlineRead resolve(Message.Request request)
     {
         if (!(request instanceof ExecuteMessage))
             return null;
@@ -348,54 +346,34 @@ public final class CqlShardRouter
         if (prepared == null)
             return null;
 
-        CQLStatement stmt = prepared.statement;
-        boolean isWrite = writes && stmt instanceof ModificationStatement;
-        boolean isRead = reads && stmt instanceof SelectStatement;
-        if (!isWrite && !isRead)
+        if (!(prepared.statement instanceof SelectStatement))
             return null;
-        boolean quorum = false;
 
         // The metadata-snapshot-invariant part of the predicate is memoized per statement; only the
         // runtime-mutable gates and the per-key work below are re-evaluated each request.
-        Plan plan = PLANS.get(stmt, CqlShardRouter::computePlan);
+        Plan plan = PLANS.get((SelectStatement) prepared.statement, CqlShardRouter::computePlan);
         if (!plan.routable)
             return null;
 
         // Runtime-mutable, so NOT memoized. Denylist gates are JMX-settable; a miss does a synchronous
-        // distributed read, which must not run on a shard thread or event loop.
-        if (DatabaseDescriptor.getPartitionDenylistEnabled()
-            && (isWrite ? DatabaseDescriptor.getDenylistWritesEnabled() : DatabaseDescriptor.getDenylistReadsEnabled()))
+        // distributed read, which must not run on an event loop.
+        if (DatabaseDescriptor.getPartitionDenylistEnabled() && DatabaseDescriptor.getDenylistReadsEnabled())
             return null;
         // Replication is set by ALTER KEYSPACE, which has NO prepared-statement invalidation, so re-read the
         // strategy every request. getReplicationStrategy() reads it off the live keyspace metadata (the
         // Keyspace object is stable), so the cached reference still sees the change.
-        if (isWrite)
+        ConsistencyLevel cl = exec.options.getConsistency();
+        boolean quorum = QUORUM_INLINE_READS && (cl == ConsistencyLevel.QUORUM || cl == ConsistencyLevel.LOCAL_QUORUM);
+        if (quorum)
         {
-            // maybeTryAdditionalReplicas can park the shard.
-            if (plan.keyspace.getReplicationStrategy().hasTransientReplicas())
+            // Transient replicas can make the read wait for more replicas synchronously
+            if (!plan.quorumInline || plan.keyspace.getReplicationStrategy().hasTransientReplicas())
                 return null;
         }
-        else
+        else if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
         {
-            // The read path is synchronous: the executing thread blocks until every contacted replica answers.
-            // Allow only reads this node can serve alone.
-            ConsistencyLevel cl = exec.options.getConsistency();
-            quorum = inline && QUORUM_INLINE_READS && (cl == ConsistencyLevel.QUORUM || cl == ConsistencyLevel.LOCAL_QUORUM);
-            if (quorum)
-            {
-                // Transient replicas can make the read wait for more replicas synchronously
-                if (!plan.quorumInline || plan.keyspace.getReplicationStrategy().hasTransientReplicas())
-                    return null;
-            }
-            else
-            {
-                if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
-                    return null;
-                // Ingress routing runs the whole read on a shard thread, which the snitch could send to another node.
-                // Inline reads are pinned to the local replica instead (AbstractReadExecutor.getReadExecutor).
-                if (!inline && plan.keyspace.getReplicationStrategy().getReplicationFactor().allReplicas != 1)
-                    return null;
-            }
+            // Otherwise allow only reads this node can serve alone
+            return null;
         }
 
         List<ByteBuffer> values = exec.options.getValues();
@@ -407,9 +385,10 @@ public final class CqlShardRouter
             return null;
 
         DecoratedKey key = plan.metadata.partitioner.decorateKey(keyBytes);
-        if (isRead && inline && !quorum && !isLocalFullReplica(plan.keyspace, key))
+        // The read executor pins these reads to the local replica (AbstractReadExecutor.getReadExecutor)
+        if (!quorum && !isLocalFullReplica(plan.keyspace, key))
             return null;
-        return new Target(plan, key, isRead, quorum);
+        return quorum ? InlineRead.QUORUM : InlineRead.LOCAL;
     }
 
     private static boolean isLocalFullReplica(Keyspace keyspace, DecoratedKey key)
@@ -420,53 +399,17 @@ public final class CqlShardRouter
     }
 
     /**
-     * The invariant portion of the predicate — the checks that depend only on the statement's frozen
-     * {@link TableMetadata} snapshot and fixed CQL shape. Computed once per statement and memoized in
-     * {@link #PLANS}. Coordinate-time hazards are excluded here because coordinate runs on the shard thread
-     * before {@code performLocally}'s authoritative apply check: LWT (paxos path), a non-single-column or
-     * partially-bound partition key, counters (locked read-modify-write), and triggers (arbitrary user code
-     * inline). The resolved {@link Keyspace} is captured so the per-request transient-replica check skips the
-     * keyspace lookup. Runs inside its callers' try/catch; Caffeine does not cache a thrown exception.
+     * The invariant portion of the predicate: the checks that depend only on the statement's frozen
+     * {@link TableMetadata} snapshot and fixed CQL shape, memoized in {@link #PLANS}. A single partition named by one
+     * bound single-column key, read without range, IN, token, index or filtering restrictions (each can touch more
+     * than one partition, or run arbitrary index work on the event loop). The resolved {@link Keyspace} is captured
+     * so the per-request replication checks skip the keyspace lookup. Runs inside {@link #isInlineRead}'s
+     * try/catch; Caffeine does not cache a thrown exception.
      */
-    private static Plan computePlan(CQLStatement stmt)
+    private static Plan computePlan(SelectStatement stmt)
     {
-        return stmt instanceof SelectStatement ? computeReadPlan((SelectStatement) stmt)
-                                               : computeWritePlan((ModificationStatement) stmt);
-    }
-
-    private static Plan computeWritePlan(ModificationStatement stmt)
-    {
-        if (stmt.hasConditions())                           // LWT -> paxos path, not the routed write path
-            return Plan.NOT_ROUTABLE;
-
         // getPartitionKeyBindVariableIndexes returns one index per PK component only when every component is a
         // bind marker, so length == 1 means a single-column PK given by exactly one bound value (the whole key).
-        short[] pkIndexes = stmt.getPartitionKeyBindVariableIndexes();
-        if (pkIndexes == null || pkIndexes.length != 1)
-            return Plan.NOT_ROUTABLE;
-
-        TableMetadata metadata = stmt.metadata();
-        if (metadata.isCounter())                           // read-modify-write under a Striped lock
-            return Plan.NOT_ROUTABLE;
-        if (!metadata.triggers.isEmpty())                   // arbitrary user code inline in coordinate
-            return Plan.NOT_ROUTABLE;
-        if (SchemaConstants.isLocalSystemKeyspace(metadata.keyspace))
-            return Plan.NOT_ROUTABLE;
-
-        Keyspace keyspace = Schema.instance.getKeyspaceInstance(metadata.keyspace);
-        if (keyspace == null)
-            return Plan.NOT_ROUTABLE;
-
-        return new Plan(pkIndexes[0], metadata, keyspace, false);
-    }
-
-    /**
-     * As {@link #computeWritePlan}, for reads: a single partition named by one bound single-column key, read
-     * without range, IN, token, index or filtering restrictions (each can touch more than the one partition the
-     * shard owns, or run arbitrary index work on the shard thread).
-     */
-    private static Plan computeReadPlan(SelectStatement stmt)
-    {
         short[] pkIndexes = stmt.getPartitionKeyBindVariableIndexes();
         if (pkIndexes == null || pkIndexes.length != 1)
             return Plan.NOT_ROUTABLE;
@@ -502,21 +445,7 @@ public final class CqlShardRouter
         return true;
     }
 
-    private static final class Target
-    {
-        final Plan plan;
-        final DecoratedKey key;
-        final boolean isRead;
-        final boolean quorum;
-
-        Target(Plan plan, DecoratedKey key, boolean isRead, boolean quorum)
-        {
-            this.plan = plan;
-            this.key = key;
-            this.isRead = isRead;
-            this.quorum = quorum;
-        }
-    }
+    private enum InlineRead { LOCAL, QUORUM }
 
     /**
      * Memoized invariant verdict for a prepared statement (see {@link #computePlan}). Holds no reference to
