@@ -152,7 +152,7 @@ public final class InboundMessageHandlers
                                     version,
                                     OutboundConnections.LARGE_MESSAGE_THRESHOLD,
 
-                                    Math.max(1 << 10, queueCapacity / shares),
+                                    shares == 1 ? queueCapacity : Math.max(1 << 10, queueCapacity / shares),
                                     endpointReserveCapacity,
                                     globalReserveCapacity,
                                     endpointWaitQueue,

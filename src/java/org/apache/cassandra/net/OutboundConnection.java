@@ -1169,8 +1169,7 @@ public class OutboundConnection
                         Channel channel = success.channel;
                         Established established = new Established(success.messagingVersion, channel, payloadAllocator, settings);
                         state = established;
-                        // Ahead of any reply decoder, which consumes close and error events
-                        channel.pipeline().addAfter("frameEncoder", "handleExceptionalStates", new ChannelInboundHandlerAdapter() {
+                        ChannelInboundHandlerAdapter handleExceptionalStates = new ChannelInboundHandlerAdapter() {
                             @Override
                             public void channelInactive(ChannelHandlerContext ctx)
                             {
@@ -1190,7 +1189,12 @@ public class OutboundConnection
                                     logger.error("Unexpected exception in {}.exceptionCaught", this.getClass().getSimpleName(), t);
                                 }
                             }
-                        });
+                        };
+                        // Ahead of any reply decoder, which consumes close and error events
+                        if (LoopReplies.ENABLED)
+                            channel.pipeline().addAfter("frameEncoder", "handleExceptionalStates", handleExceptionalStates);
+                        else
+                            channel.pipeline().addLast("handleExceptionalStates", handleExceptionalStates);
                         ++successfulConnections;
 
                         logger.info("{} successfully connected, version = {}, framing = {}, encryption = {}",

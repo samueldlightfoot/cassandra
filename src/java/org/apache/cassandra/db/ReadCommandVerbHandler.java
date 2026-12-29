@@ -134,7 +134,10 @@ public class ReadCommandVerbHandler implements IVerbHandler<ReadCommand>
         catch (QueryCancelledException e)
         {
             // Rate-limited: replica reads can run on an event loop, and the debug appender blocks its caller when full
-            NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "Query cancelled (timeout)", e);
+            if (ReplicaReadLoopRouter.ENABLED)
+                NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "Query cancelled (timeout)", e);
+            else
+                logger.debug("Query cancelled (timeout)", e);
             response = null;
             Preconditions.checkState(!command.isCompleted(), "Read marked as completed despite being aborted by timeout to table %s", command.metadata());
         }

@@ -223,8 +223,11 @@ public class ReadCallback<E extends Endpoints<E>, P extends ReplicaPlan.ForRead<
         {
             // Rate-limited: async reads end here on an event loop, and the debug appender blocks its caller when full
             String gotData = received > 0 ? (resolver.isDataPresent() ? " (including data)" : " (only digests)") : "";
-            NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "{}; received {} of {} responses{}",
-                             !timedout ? "Failed" : "Timed out", received, replicaPlan().readQuorum(), gotData);
+            if (Dispatcher.ASYNC_REQUESTS)
+                NoSpamLogger.log(logger, NoSpamLogger.Level.DEBUG, 1, TimeUnit.SECONDS, "{}; received {} of {} responses{}",
+                                 !timedout ? "Failed" : "Timed out", received, replicaPlan().readQuorum(), gotData);
+            else
+                logger.debug("{}; received {} of {} responses{}", !timedout ? "Failed" : "Timed out", received, replicaPlan().readQuorum(), gotData);
         }
 
         if (snapshot != null)
