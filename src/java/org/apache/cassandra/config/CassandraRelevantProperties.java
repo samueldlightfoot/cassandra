@@ -218,9 +218,8 @@ public enum CassandraRelevantProperties
      * before write, transactional tables, CL ANY or local system keyspaces; tables on TrieMemtable with no indexes but
      * non-vector SAI. Anything else takes the request pool as before. Active only with
      * {@link #CQL_WRITE_RESPONSES_ON_LOOP}, {@link #CQL_INTERNODE_LOOP_CONNECTIONS} and
-     * {@link #CQL_REPLICA_WRITES_ON_LOOP}, and without mutation shard routing; with
-     * {@link #CQL_INTERNODE_LOOP_REPLIES} the acknowledgements come back on the loop that sent the write. Read once at
-     * startup. */
+     * {@link #CQL_REPLICA_WRITES_ON_LOOP}; with {@link #CQL_INTERNODE_LOOP_REPLIES} the acknowledgements come back on
+     * the loop that sent the write. Read once at startup. */
     CQL_INLINE_WRITES("cassandra.tpc.cql_inline_writes", "false"),
     /** Give each native-transport event loop its own small-message connection to each peer, used for the reads and
      * read replies that loop sends, so sending one costs no hand-off to an internode loop. Other messages, and any
@@ -399,9 +398,6 @@ public enum CassandraRelevantProperties
     /** @deprecated See CASSANDRA-17797 */
     @Deprecated(since = "4.1")
     IGNORE_RACK("cassandra.ignore_rack"),
-    /** Route allowlisted inbound verbs (MUTATION_REQ) to the owning shard executor at ingress, rather
-     * than the verb's Stage. Requires {@link #MUTATION_SHARD_ROUTING}. Read once at startup. */
-    INBOUND_SHARD_DISPATCH("cassandra.tpc.inbound_shard_dispatch", "false"),
     INDEX_SUMMARY_EXPECTED_KEY_SIZE("cassandra.index_summary_expected_key_size", "64"),
     INITIAL_TOKEN("cassandra.initial_token"),
     INTERNODE_EVENT_THREADS("cassandra.internode-event-threads"),
@@ -499,9 +495,6 @@ public enum CassandraRelevantProperties
     MONITORING_MAX_OPERATIONS("cassandra.monitoring_max_operations", "50"),
     /** Defines the interval for reporting any operations that have timed out. */
     MONITORING_REPORT_INTERVAL_MS("cassandra.monitoring_report_interval_ms", "5000"),
-    /** Route the local mutation apply to a per-shard single-writer executor. Read once at startup — a
-     * mid-run flip would create mixed-writer windows. */
-    MUTATION_SHARD_ROUTING("cassandra.mutation.shard_routing", "false"),
     MV_ALLOW_FILTERING_NONKEY_COLUMNS_UNSAFE("cassandra.mv.allow_filtering_nonkey_columns_unsafe"),
     MV_ENABLE_COORDINATOR_BATCHLOG("cassandra.mv_enable_coordinator_batchlog"),
     /** mx4jaddress */
@@ -636,12 +629,6 @@ public enum CassandraRelevantProperties
     SEED_COUNT_WARN_THRESHOLD("cassandra.seed_count_warn_threshold"),
     SERIALIZATION_EMPTY_TYPE_NONEMPTY_BEHAVIOR("cassandra.serialization.emptytype.nonempty_behavior"),
     SET_SEP_THREAD_NAME("cassandra.set_sep_thread_name", "false"),
-    /** CPU groups to pin shard executor threads to, as {@code ;}-separated groups of {@code ,}-separated CPUs
-     * or ranges, e.g. {@code 0-3;4-15;16-27;28-31}. Shard {@code i} is pinned to the group of the {@code i}-th CPU
-     * listed, so a shard's data stays in one L3 when each group is one L3 domain. Groups must come from
-     * measurement: cloud guests can misreport their cache topology. Empty (the default) leaves threads
-     * unpinned. Linux only. Read once at startup. */
-    SHARD_CPU_GROUPS("cassandra.tpc.shard_cpu_groups", ""),
     SHUTDOWN_ANNOUNCE_DELAY_IN_MS("cassandra.shutdown_announce_in_ms", "2000"),
     SIMULATOR_ITERATIONS("simulator.iterations", "3"),
     SIMULATOR_SEED("cassandra.simulator.seed"),

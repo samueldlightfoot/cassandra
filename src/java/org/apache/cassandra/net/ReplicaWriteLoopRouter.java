@@ -31,7 +31,6 @@ import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.Mutation;
-import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.WriteWouldBlockException;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.metrics.DefaultNameFactory;
@@ -108,16 +107,15 @@ public final class ReplicaWriteLoopRouter
 
     /**
      * Each guard sends the write to the stage: forwarding sends to other replicas first; a newer epoch makes the
-     * handler fetch metadata, blocking; shard routing applies elsewhere; batch and group commit logs wait for the disk;
-     * CDC can refuse a write once its space fills; a view update takes locks and writes a batchlog. Checked against
-     * the live schema for each write, and again inside the apply.
+     * handler fetch metadata, blocking; batch and group commit logs wait for the disk; CDC can refuse a write once its
+     * space fills; a view update takes locks and writes a batchlog. Checked against the live schema for each write,
+     * and again inside the apply.
      */
     private static boolean eligible(Message<?> message)
     {
         if (!(message.payload instanceof Mutation)
             || message.forwardTo() != null
             || message.epoch().isAfter(ClusterMetadata.current().epoch)
-            || MutationShardRouting.ROUTING_ENABLED
             || DatabaseDescriptor.getCommitLogSync() != Config.CommitLogSync.periodic
             || DatabaseDescriptor.isCDCEnabled())
             return false;

@@ -18,9 +18,7 @@
 package org.apache.cassandra.db;
 
 import java.util.Map;
-import java.util.OptionalInt;
 
-import org.apache.cassandra.concurrent.ShardExecutors;
 import org.apache.cassandra.exceptions.RetryOnDifferentSystemException;
 import org.apache.cassandra.exceptions.WriteTimeoutException;
 import org.apache.cassandra.locator.InetAddressAndPort;
@@ -92,24 +90,6 @@ public class MutationVerbHandler extends AbstractMutationVerbHandler<Mutation>
             return;
         }
 
-        // Apply on the mutation's shard executor when routing is on and it is routable; otherwise apply
-        // on the current (mutation stage) thread as before. The ack callback runs on the applying thread
-        // either way, which is safe: MessageParams were captured above, before the apply.
-        ShardExecutors shards = MutationShardRouting.ROUTING_ENABLED ? ShardExecutors.instance() : null;
-        if (shards != null)
-        {
-            OptionalInt shardId = MutationShardRouting.route(mutation);
-            if (shardId.isPresent())
-            {
-                // Under inbound shard dispatch this doVerb already runs on the owning shard thread;
-                // apply inline rather than re-enqueue onto that same shard's queue (a self-wake).
-                if (ShardExecutors.currentThreadIsOwnerOf(shardId.getAsInt()))
-                    apply.run();
-                else
-                    shards.execute(shardId.getAsInt(), apply);
-                return;
-            }
-        }
         apply.run();
     }
 

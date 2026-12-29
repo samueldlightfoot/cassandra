@@ -32,14 +32,10 @@ import com.datastax.driver.core.Session;
 import com.datastax.driver.core.SimpleStatement;
 import com.datastax.driver.core.Statement;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
 
-import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.distributed.Cluster;
 
-import static org.apache.cassandra.config.CassandraRelevantProperties.MUTATION_SHARD_ROUTING;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
@@ -48,12 +44,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Exercises the non-blocking native write path with shard routing on. With routing enabled the
- * coordinator hands its own local apply to a shard thread, so the Native-Transport worker dispatches
- * the CQL write and returns instead of parking on the acknowledgement; the post-execute finalize
- * (warnings/tracing teardown, response encode, flush) then runs on the completing thread. Unlike the
- * in-JVM {@code coordinator().execute()} path, driving writes through the real client protocol is the
- * only way to exercise the Dispatcher flip and the {@link com.datastax.driver.core.Cluster} carriers.
+ * Exercises the non-blocking native write path: the Native-Transport worker dispatches the CQL write and
+ * returns instead of parking on the acknowledgement; the post-execute finalize (warnings/tracing teardown,
+ * response encode, flush) then runs on the completing thread. Unlike the in-JVM
+ * {@code coordinator().execute()} path, driving writes through the real client protocol is the only way to
+ * exercise the Dispatcher flip and the {@link com.datastax.driver.core.Cluster} carriers.
  *
  * <p>Covers the three write carriers (QUERY / EXECUTE / BATCH), concurrency (no hang, no lost writes),
  * a traced write (the self-carrying tracing teardown must complete the session on the finishing thread),
@@ -62,20 +57,6 @@ import static org.junit.Assert.assertTrue;
  */
 public class NonBlockingWriteDispatchTest extends TestBaseImpl
 {
-    @BeforeClass
-    public static void enableRouting()
-    {
-        // ROUTING_ENABLED / ShardExecutors are read once at each instance's class-init, so the flag must
-        // be a visible process-global system property before any instance starts.
-        MUTATION_SHARD_ROUTING.setString("true");
-    }
-
-    @AfterClass
-    public static void disableRouting()
-    {
-        MUTATION_SHARD_ROUTING.reset();
-    }
-
     @Test
     public void singleNodeCarriersConcurrencyAndTracing() throws Throwable
     {
@@ -83,9 +64,6 @@ public class NonBlockingWriteDispatchTest extends TestBaseImpl
                                              .withConfig(c -> c.with(GOSSIP, NETWORK, NATIVE_PROTOCOL))
                                              .start(), 1))
         {
-            assertTrue("shard routing must be enabled for this test to exercise the thread hop",
-                       cluster.get(1).callOnInstance(() -> MutationShardRouting.ROUTING_ENABLED));
-
             cluster.schemaChange(withKeyspace("CREATE TABLE %s.tbl (k int PRIMARY KEY, v int)"));
 
             try (com.datastax.driver.core.Cluster driver = com.datastax.driver.core.Cluster.builder()

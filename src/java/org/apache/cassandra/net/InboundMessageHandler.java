@@ -429,13 +429,12 @@ public class InboundMessageHandler extends AbstractMessageHandler
         callbacks.onDispatched(task.size(), header);
 
         ExecutorLocals locals = ExecutorLocals.create(state);
-        // Route small (pre-deserialized) messages to the owning shard executor at ingress. Large
-        // messages deserialize on-stage, so their key isn't knowable here - they take the Stage path.
+        // Route small (pre-deserialized) messages to an event loop at ingress. Large messages deserialize
+        // on-stage, so their key isn't knowable here - they take the Stage path.
         if (task instanceof ProcessSmallMessage
             && (ResponseLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
                 || ReplicaReadLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
-                || ReplicaWriteLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)
-                || ShardInboundRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)))
+                || ReplicaWriteLoopRouter.tryRoute(((ProcessSmallMessage) task).message, locals, task)))
             return;
 
         header.verb.stage.execute(locals, task);

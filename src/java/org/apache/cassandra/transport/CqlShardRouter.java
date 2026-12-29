@@ -47,7 +47,6 @@ import org.apache.cassandra.db.DecoratedKey;
 import org.apache.cassandra.db.IMutation;
 import org.apache.cassandra.db.Keyspace;
 import org.apache.cassandra.db.Mutation;
-import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
 import org.apache.cassandra.locator.Replica;
 import org.apache.cassandra.metrics.ClientMetrics;
@@ -113,18 +112,17 @@ public final class CqlShardRouter
 
     /** Coordinate an eligible write on the event loop that decoded it ({@link #isInlineWrite}). Its local apply needs
      *  the write scope of replica writes on loops; its sends, the loop connections; its acknowledgements, the request's
-     *  loop. Shard routing would apply elsewhere. Read from the properties, not ResponseLoopRouter's constant, whose
-     *  initialization reads this class. Read once at startup. */
+     *  loop. Read from the properties, not ResponseLoopRouter's constant, whose initialization reads this class. Read
+     *  once at startup. */
     public static final boolean INLINE_WRITES = CQL_INLINE_WRITES.getBoolean()
                                                 && CQL_WRITE_RESPONSES_ON_LOOP.getBoolean()
                                                 && CQL_INTERNODE_LOOP_CONNECTIONS.getBoolean()
-                                                && CQL_REPLICA_WRITES_ON_LOOP.getBoolean()
-                                                && !MutationShardRouting.ROUTING_ENABLED;
+                                                && CQL_REPLICA_WRITES_ON_LOOP.getBoolean();
 
     static
     {
         if (CQL_INLINE_WRITES.getBoolean() && !INLINE_WRITES)
-            logger.warn("{} is set but inactive: it needs {}, {} and {}, and no mutation shard routing",
+            logger.warn("{} is set but inactive: it needs {}, {} and {}",
                         CQL_INLINE_WRITES.getKey(), CQL_WRITE_RESPONSES_ON_LOOP.getKey(),
                         CQL_INTERNODE_LOOP_CONNECTIONS.getKey(), CQL_REPLICA_WRITES_ON_LOOP.getKey());
     }
