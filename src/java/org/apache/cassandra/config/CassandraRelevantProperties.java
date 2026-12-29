@@ -205,21 +205,11 @@ public enum CassandraRelevantProperties
     CONSISTENT_DIRECTORY_LISTINGS("cassandra.consistent_directory_listings"),
     CONSISTENT_RANGE_MOVEMENT("cassandra.consistent.rangemovement", "true"),
     CONSISTENT_SIMULTANEOUS_MOVES_ALLOW("cassandra.consistent.simultaneousmoves.allow"),
-    /** Route a prepared single-partition CQL read to the owning shard at native ingress, so the whole read —
-     * coordinate, local read and response — runs on the shard thread that owns the partition's data, instead
-     * of handing only the local read across threads. Experimental: routes only keyspaces with RF=1 at
-     * CL ONE/LOCAL_ONE, because the read path is synchronous and a shard thread must not wait on a remote
-     * replica. Requires {@link #MUTATION_SHARD_ROUTING}. Read once at startup. */
-    CQL_INGRESS_READ_ROUTING("cassandra.tpc.cql_ingress_read_routing", "false"),
-    /** Route a prepared single-partition CQL write's coordinate to the owning shard at native ingress, so
-     * coordinate + local apply share one thread (deleting the loop-&gt;NTR handoff). Requires
-     * {@link #MUTATION_SHARD_ROUTING}. Read once at startup. */
-    CQL_INGRESS_ROUTING("cassandra.tpc.cql_ingress_routing", "false"),
     /** Run a routable prepared single-partition read to completion on the native-transport event loop that
      * decoded it — no hand-off to the request pool or read stage — so a read crosses no threads. Experimental:
      * the read path is synchronous and blocks the event loop for the read's duration, so only reads this node can
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
-     * Independent of shard routing. Read once at startup. */
+     * Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
     /** Coordinate an eligible prepared single-partition write on the native-transport event loop that decoded it,
      * instead of the request pool: remote replicas are sent first, over the loop's own connections, then the local
@@ -280,16 +270,6 @@ public enum CassandraRelevantProperties
      * read repair to the request pool. Needs {@link #CQL_INLINE_READS} and {@link #ASYNC_COORDINATOR_READS}. Read
      * once at startup. */
     CQL_QUORUM_INLINE_READS("cassandra.tpc.quorum_inline_reads", "false"),
-    /** Run a routable single-partition read's local portion on the executor owning its shard instead of the
-     * shared {@code Stage.READ} pool, so the read's CPU work stays on the core that owns that partition's
-     * data. Only the local read moves; the coordinator still contacts every replica, so this is correct at
-     * any consistency level and RF. Requires {@link #MUTATION_SHARD_ROUTING}. Read once at startup. */
-    CQL_READ_ROUTING("cassandra.tpc.cql_read_routing", "false"),
-    /** Read-path routing sheds a read back to {@code Stage.READ} when its owning shard executor already has at
-     * least this many queued reads, so an overloaded shard degrades gracefully (the shared pool load-balances)
-     * instead of growing an unbounded queue into multi-second latency and dropped reads. 0 disables the check.
-     * Read once at startup. */
-    CQL_READ_ROUTING_MAX_QUEUE("cassandra.tpc.cql_read_routing_max_queue", "128"),
     /** Run a peer's single-partition read (READ_REQ) on a native-transport event loop chosen by its partition key,
      * instead of {@code Stage.READ}, so replica reads share the loops' threads instead of waking a pool. A read that
      * would block on storage gives up and is redone on {@code Stage.READ}, so this needs

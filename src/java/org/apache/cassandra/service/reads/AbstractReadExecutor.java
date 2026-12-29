@@ -187,13 +187,10 @@ public abstract class AbstractReadExecutor
         {
             logger.trace("reading {} locally", readCommand.isDigestQuery() ? "digest" : "data");
             LocalReadRunnable localRead = new LocalReadRunnable(readCommand, handler, requestTime);
-            // Already on the owning shard (ingress read routing): run inline. Otherwise, with read routing on,
-            // run it on the executor owning this partition's shard; else (and on any declined route) the
-            // shared read stage, exactly as before.
+            // An inline read runs its local read on the event loop running it; else the shared read stage.
             if (ShardReads.runOnOwner(command, localRead))
                 return;
-            if (!(ShardReads.ENABLED && ShardReads.submitLocalRead(command, localRead)))
-                Stage.READ.maybeExecuteImmediately(localRead);
+            Stage.READ.maybeExecuteImmediately(localRead);
         }
     }
 

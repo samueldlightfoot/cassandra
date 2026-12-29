@@ -21,7 +21,6 @@ package org.apache.cassandra.transport;
 import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.List;
-import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
 
 import com.codahale.metrics.Counter;
@@ -66,8 +65,6 @@ import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
-import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_READ_ROUTING;
-import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INGRESS_ROUTING;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
@@ -77,35 +74,15 @@ import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
- * CQL ingress routing: on the native-transport event loop, decide whether a prepared single-partition
- * write may run its coordinate on the owning shard thread instead of the shared Native-Transport-Requests
- * (NTR) pool. Routing here deletes the loop&rarr;NTR handoff for the request, and — with the owner-inline
- * bypass in {@code StorageProxy.performLocally} — lets the coordinator's local apply run inline on the
- * owner, so coordinate and apply share one thread.
+ * Decides whether a native-transport request may run to completion on the event loop that decoded it.
  *
  * <p>This runs on the netty loop, where an escaping throw would close the connection. Every path is
  * therefore wrapped: any failure (including the {@code OptionsWithNames} assertion on named-value
- * requests) returns empty, and the caller submits to the NTR pool exactly as before. Correctness never
- * depends on this decision — the apply's shard is re-decided authoritatively by
- * {@link MutationShardRouting#route} on the shard thread; this only places coordinate on the likely owner.
+ * requests) returns false, and the caller submits to the request pool exactly as before.
  *
- * <p>The predicate excludes everything whose <em>coordinate</em> would block or misbehave on a shard
- * thread, because coordinate runs there before the authoritative apply check: non-prepared /
- * non-{@link ModificationStatement} / LWT / batch (wrong path or paxos), counters (locked
- * read-modify-write), triggers (arbitrary user code inline), the partition denylist when its write gate is
- * on (a synchronous distributed read on a miss), and transient-replication keyspaces (the additional-write
- * await can park). Apply-time hazards (views, CDC, legacy 2i) are left to {@code performLocally}'s check,
- * which routes those applies off-shard.
- *
- * <p>Reads ({@link #READS_ENABLED}): a prepared single-partition {@link SelectStatement} routes the same way, so
- * coordinate, local read and response all run on the owning shard and the local read runs inline there
- * ({@code ShardReads.runOnOwner}). The read path is synchronous, so a routed read must never wait on another
- * node: only RF=1 keyspaces at CL ONE/LOCAL_ONE route, and key-range, IN, token, index and filtering queries
- * fall back. This is an experiment for single-node locality measurement, not RF=3-safe.
- *
- * <p>Inline reads ({@link #INLINE_READS}) take the same read shapes at CL ONE/LOCAL_ONE when this node is a full
- * replica of the key, at any RF: the read executor then contacts only the local replica, so the event loop
- * running it never waits on another node.
+ * <p>Inline reads ({@link #INLINE_READS}) take prepared single-partition reads at CL ONE/LOCAL_ONE when this node
+ * is a full replica of the key, at any RF: the read executor then contacts only the local replica, so the event
+ * loop running it never waits on another node.
  *
  * <p>With {@link #QUORUM_INLINE_READS}, QUORUM and LOCAL_QUORUM reads of those shapes run inline too. The event loop
  * does not wait for replicas: the read sends its requests and returns, and the replies resume it on the same loop.
@@ -125,19 +102,8 @@ public final class CqlShardRouter
     // registering in CassandraMetricsRegistry.metricGroups or the counter registration throws.
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
-    /** Write gate: this flag AND mutation shard routing (its flag + a periodic commitlog). Read once at
-     *  startup — a mid-run flip would create mixed routed/unrouted windows. */
-    public static final boolean WRITES_ENABLED =
-        CQL_INGRESS_ROUTING.getBoolean() && MutationShardRouting.ROUTING_ENABLED;
-
-    /** Read gate: as {@link #WRITES_ENABLED}, for single-partition reads. */
-    public static final boolean READS_ENABLED =
-        CQL_INGRESS_READ_ROUTING.getBoolean() && MutationShardRouting.ROUTING_ENABLED;
-
-    public static final boolean ENABLED = WRITES_ENABLED || READS_ENABLED;
-
-    /** Run a routable read to completion on the event loop that decoded it ({@link #isInlineRead}). Independent of
-     *  shard routing. Read once at startup. */
+    /** Run a routable read to completion on the event loop that decoded it ({@link #isInlineRead}). Read once at
+     *  startup. */
     public static final boolean INLINE_READS = CQL_INLINE_READS.getBoolean();
 
     /** {@link #INLINE_READS} at QUORUM and LOCAL_QUORUM, which needs the coordinator to wait without blocking. Read
@@ -163,16 +129,10 @@ public final class CqlShardRouter
                         CQL_INTERNODE_LOOP_CONNECTIONS.getKey(), CQL_REPLICA_WRITES_ON_LOOP.getKey());
     }
 
-    /** Requests whose coordinate was routed to a shard executor at native ingress. */
-    private static final Counter routed = Metrics.counter(FACTORY.createMetricName("CqlIngressRouted"));
-    /** Requests left on the NTR pool: not an allowlisted single-partition write, unprepared, or an error. */
-    private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("CqlIngressFallbacks"));
     /** Reads run inline on the event loop that decoded them. */
     private static final Counter inlineReads = Metrics.counter(FACTORY.createMetricName("CqlInlineReads"));
     /** The subset of {@link #inlineReads} at QUORUM or LOCAL_QUORUM. */
     private static final Counter quorumInlineReads = Metrics.counter(FACTORY.createMetricName("CqlQuorumInlineReads"));
-    /** The subset of {@link #routed} that were reads. */
-    private static final Counter readsRouted = Metrics.counter(FACTORY.createMetricName("CqlIngressReadRouted"));
     /** Writes coordinated on the event loop that decoded them. */
     private static final Counter inlineWrites = Metrics.counter(FACTORY.createMetricName("CqlInlineWrites"));
     /** Writes left on the request pool: ineligible when decoded, or when coordinated with the mutation in hand. */
@@ -189,9 +149,6 @@ public final class CqlShardRouter
 
     private CqlShardRouter() {}
 
-    public static long routedCount() { return routed.getCount(); }
-    public static long fallbackCount() { return fallbacks.getCount(); }
-    public static long readRoutedCount() { return readsRouted.getCount(); }
     public static long inlineReadCount() { return inlineReads.getCount(); }
     public static long quorumInlineReadCount() { return quorumInlineReads.getCount(); }
     public static long inlineWriteCount() { return inlineWrites.getCount(); }
@@ -201,39 +158,6 @@ public final class CqlShardRouter
     public static void markInlineWriteLocalGiveUp()
     {
         inlineWriteLocalGiveUps.inc();
-    }
-
-    /**
-     * @return the shard to run {@code request}'s coordinate on (its coordinator-local apply then runs
-     *         inline there), or empty to take the normal NTR-pool path. Never throws.
-     */
-    public static OptionalInt routeShard(Message.Request request)
-    {
-        if (!ENABLED)
-            return OptionalInt.empty();
-
-        try
-        {
-            Target target = resolve(request, WRITES_ENABLED, READS_ENABLED, false);
-            if (target == null)
-                return fallback();
-
-            OptionalInt shard = MutationShardRouting.shardForKey(target.plan.metadata, target.key);
-            if (shard.isEmpty())
-                return fallback();
-
-            routed.inc();
-            if (target.isRead)
-                readsRouted.inc();
-            return shard;
-        }
-        catch (Throwable t)
-        {
-            // On the netty loop a throw would close the connection; routing is only an optimization, so any
-            // failure (incl. the OptionsWithNames named-value assertion) falls back to the NTR pool.
-            noSpamLogger.warn("CQL ingress routing failed; falling back to the NTR pool", t);
-            return fallback();
-        }
     }
 
     /**
@@ -504,7 +428,7 @@ public final class CqlShardRouter
      * before {@code performLocally}'s authoritative apply check: LWT (paxos path), a non-single-column or
      * partially-bound partition key, counters (locked read-modify-write), and triggers (arbitrary user code
      * inline). The resolved {@link Keyspace} is captured so the per-request transient-replica check skips the
-     * keyspace lookup. Runs inside {@code routeShard}'s try/catch; Caffeine does not cache a thrown exception.
+     * keyspace lookup. Runs inside its callers' try/catch; Caffeine does not cache a thrown exception.
      */
     private static Plan computePlan(CQLStatement stmt)
     {
@@ -580,12 +504,6 @@ public final class CqlShardRouter
         return true;
     }
 
-    private static OptionalInt fallback()
-    {
-        fallbacks.inc();
-        return OptionalInt.empty();
-    }
-
     private static final class Target
     {
         final Plan plan;
@@ -605,7 +523,7 @@ public final class CqlShardRouter
     /**
      * Memoized invariant verdict for a prepared statement (see {@link #computePlan}). Holds no reference to
      * the statement (the {@link #PLANS} key), so weak-key collection is not defeated. The runtime-mutable
-     * predicates (denylist config, transient replication) are deliberately absent — {@code routeShard}
+     * predicates (denylist config, transient replication) are deliberately absent — {@code resolve}
      * re-reads them live.
      */
     private static final class Plan

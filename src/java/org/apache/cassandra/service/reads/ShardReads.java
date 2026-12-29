@@ -18,69 +18,35 @@
 
 package org.apache.cassandra.service.reads;
 
-import java.util.OptionalInt;
-import java.util.concurrent.RejectedExecutionException;
-
 import com.codahale.metrics.Counter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import org.apache.cassandra.concurrent.ShardExecutors;
 import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.db.ColumnFamilyStore;
-import org.apache.cassandra.db.MutationShardRouting;
 import org.apache.cassandra.db.ReadCommand;
-import org.apache.cassandra.db.SinglePartitionReadCommand;
 import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
-import org.apache.cassandra.schema.SchemaConstants;
-import org.apache.cassandra.schema.TableMetadata;
 import org.apache.cassandra.transport.CqlShardRouter;
 
 import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
-import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING;
-import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_READ_ROUTING_MAX_QUEUE;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
 /**
- * Read-path sharding: run a routable single-partition read's local portion on the executor that owns its
- * shard — the core that owns that partition's memtable/sstable data — instead of the shared {@code Stage.READ}
- * pool, so the read's CPU work (deserialize/merge/decompress/iterate) stays on one core's cache.
- *
- * <p>Only the <em>local</em> read moves. The coordinator still contacts every replica in
- * {@code AbstractReadExecutor.makeRequests} and still does digest comparison and read-repair on its own
- * thread, so routing the local read is correct at any consistency level and RF — a declined route simply runs
- * on {@code Stage.READ} exactly as before. This is why, unlike the write path, no CL gate is needed.
- *
- * <p>The gate excludes anything whose local read must not run on a shard thread: a read issued while already
- * on a shard thread (a routed write coordinate can run a synchronous auth read here — submitting it back to
- * its own executor would self-stall), local-system tables (their {@code ShardBoundaries.NONE} maps every key
- * to shard 0), and secondary-index reads (the index searcher is arbitrary/long work). The shard executors are
- * shut down before {@code Stage.READ}, so a submit racing the drain falls back rather than throwing.
+ * Inline reads: a read the native-transport loop runs to completion ({@link #runInline}) also runs its local read
+ * on that loop ({@link #runOnOwner}), optionally giving up the loop instead of blocking on storage.
  */
 public final class ShardReads
 {
     private static final Logger logger = LoggerFactory.getLogger(ShardReads.class);
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
-    /** This flag AND mutation shard routing (the shard executors only exist when that is on). Read once at
-     *  startup — a mid-run flip would create mixed routed/unrouted windows. */
-    public static final boolean ENABLED = CQL_READ_ROUTING.getBoolean() && MutationShardRouting.ROUTING_ENABLED;
-
-    /** Shed a read back to {@code Stage.READ} once its owning shard has this many queued reads; 0 disables. */
-    private static final int MAX_QUEUE = CQL_READ_ROUTING_MAX_QUEUE.getInt();
-
-    /** Local reads run on their owning shard executor. */
-    private static final Counter routed = Metrics.counter(FACTORY.createMetricName("ShardLocalReadRouted"));
-    /** Local reads left on {@code Stage.READ}: not a routable single-partition read, or a drain-window race. */
-    private static final Counter fallbacks = Metrics.counter(FACTORY.createMetricName("ShardLocalReadFallbacks"));
-
-    /** Local reads run inline because the coordinator was already on the owning shard (ingress read routing). */
+    /** Local reads run inline on the event loop running an inline read. */
     private static final Counter ownerInline = Metrics.counter(FACTORY.createMetricName("ShardLocalReadOwnerInline"));
 
     /** Inline reads whose plan could not be narrowed to the local replica, so the event loop may wait on the
@@ -148,76 +114,14 @@ public final class ShardReads
         inlineNotLocal.inc();
     }
 
-    public static long routedCount() { return routed.getCount(); }
-    public static long fallbackCount() { return fallbacks.getCount(); }
     public static long ownerInlineCount() { return ownerInline.getCount(); }
     public static long inlineNotLocalCount() { return inlineNotLocal.getCount(); }
     public static long inlineSkippedCount() { return inlineSkipped.getCount(); }
 
     /**
-     * Try to run {@code localRead} on the executor owning {@code command}'s shard.
+     * Run {@code localRead} on this thread if it is running an inline read ({@link #isInline}).
      *
-     * @return true if it was submitted to a shard executor (the caller does nothing further); false if the
-     *         caller must run it on {@code Stage.READ} as before. Never throws.
-     */
-    public static boolean submitLocalRead(ReadCommand command, Runnable localRead)
-    {
-        if (!ENABLED)
-            return fallback();
-
-        ShardExecutors shards = ShardExecutors.instance();
-        if (shards == null)
-            return fallback();
-
-        // A read issued from a shard thread (e.g. an expired-auth checkAccess on a routed write coordinate)
-        // must not route: submitting its local portion back to the same executor while that thread blocks
-        // awaiting it would stall the shard until the read times out and is dropped with no callback. Reads
-        // issued from NTR threads are cycle-free (NTR waits on the shard; the shard waits only on disk).
-        if (ShardExecutors.isShardThread())
-            return fallback();
-
-        if (!(command instanceof SinglePartitionReadCommand))
-            return fallback();
-        SinglePartitionReadCommand read = (SinglePartitionReadCommand) command;
-
-        TableMetadata metadata = read.metadata();
-        // Local-system tables use ShardBoundaries.NONE, so shardForKey returns 0 for every key — routing them
-        // would serialize all driver control-plane reads onto shard 0.
-        if (SchemaConstants.isLocalSystemKeyspace(metadata.keyspace))
-            return fallback();
-        // A secondary-index read runs the index searcher (arbitrary, potentially long) on the shard thread.
-        if (read.indexQueryPlan() != null)
-            return fallback();
-
-        OptionalInt shard = MutationShardRouting.shardForKey(metadata, read.partitionKey());
-        if (shard.isEmpty())
-            return fallback();
-
-        // Shard executors are single-threaded with an unbounded queue: a backed-up shard would otherwise grow
-        // the queue into multi-second latency and expired-read drops. Shed to Stage.READ (which load-balances
-        // across its pool) once the owning shard is deep, so overload degrades gracefully instead of collapsing.
-        if (MAX_QUEUE > 0 && shards.pendingTasks(shard.getAsInt()) >= MAX_QUEUE)
-            return fallback();
-
-        try
-        {
-            shards.execute(shard.getAsInt(), localRead);
-        }
-        catch (RejectedExecutionException e)
-        {
-            // Drain window: the shard executors are terminating while Stage.READ is still up.
-            return fallback();
-        }
-        routed.inc();
-        return true;
-    }
-
-    /**
-     * Run {@code localRead} inline if the calling thread is the shard executor that owns {@code command}'s
-     * partition — the case where ingress read routing already put the whole read on the owner. Handing it to
-     * {@code Stage.READ} instead could queue it and park the shard thread waiting for its own read.
-     *
-     * @return true if the read ran here; false if the caller must dispatch it. Never throws for routing reasons.
+     * @return true if the read ran (or was handed off) here; false if the caller must dispatch it.
      */
     public static boolean runOnOwner(ReadCommand command, Runnable localRead)
     {
@@ -256,26 +160,6 @@ public final class ShardReads
             ownerInline.inc();
             return true;
         }
-        if (!CqlShardRouter.READS_ENABLED || !ShardExecutors.isShardThread())
-            return false;
-        if (!(command instanceof SinglePartitionReadCommand))
-            return false;
-        SinglePartitionReadCommand read = (SinglePartitionReadCommand) command;
-        if (read.indexQueryPlan() != null)
-            return false;
-
-        OptionalInt shard = MutationShardRouting.shardForKey(read.metadata(), read.partitionKey());
-        if (shard.isEmpty() || !ShardExecutors.currentThreadIsOwnerOf(shard.getAsInt()))
-            return false;
-
-        localRead.run();
-        ownerInline.inc();
-        return true;
-    }
-
-    private static boolean fallback()
-    {
-        fallbacks.inc();
         return false;
     }
 }

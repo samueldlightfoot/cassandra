@@ -241,7 +241,7 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
 
     // The typed verdict for a terminal write: throws WriteTimeout/WriteFailure/RetryOnDifferentSystem/
     // CoordinatorBehind on failure, returns cleanly on success. Pure — no thread-local side effects —
-    // so it is safe to run on the completing shard thread when the result is consumed via writeResult().
+    // so it is safe to run on the completing thread when the result is consumed via writeResult().
     void computeVerdict() throws WriteTimeoutException, WriteFailureException, RetryOnDifferentSystemException
     {
         int candidateReplicaCount = candidateReplicaCount();

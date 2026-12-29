@@ -284,11 +284,11 @@ public class QueryProcessor implements QueryHandler
     }
 
     /**
-     * Policy-neutral prepared lookup for use on the netty event loop (CQL ingress routing).
+     * Policy-neutral prepared lookup for use on the netty event loop.
      * {@code asMap().get} bypasses Caffeine's access bookkeeping and maintenance, so — unlike
      * {@link #getPrepared} — it can never trigger the size-eviction removal listener, which writes to a
      * system table ({@link #evictPreparedStatement}). That write must never run on the loop. The LRU
-     * touch is left to the authoritative {@link #getPrepared} on the shard thread.
+     * touch is left to the authoritative {@link #getPrepared} when the request executes.
      */
     public static Prepared getPreparedNoTouch(MD5Digest id)
     {
