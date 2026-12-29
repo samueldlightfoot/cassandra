@@ -40,7 +40,7 @@ import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.distributed.api.IInstanceConfig;
 import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.service.StorageProxy;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -123,12 +123,12 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     {
         try (Cluster cluster = cluster(format, "1GiB"); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
         {
-            assertTrue(cluster.get(1).callOnInstance(() -> CqlShardRouter.INLINE_READS));
+            assertTrue(cluster.get(1).callOnInstance(() -> InlineRequests.INLINE_READS));
             populateAndFlush(cluster, session, tableOptions);
 
-            long inlined = cluster.get(1).callOnInstance(() -> CqlShardRouter.inlineReadCount());
+            long inlined = cluster.get(1).callOnInstance(() -> InlineRequests.inlineReadCount());
             readAll(session, ConsistencyLevel.ONE);
-            assertTrue("every read ran inline", cluster.get(1).callOnInstance(() -> CqlShardRouter.inlineReadCount()) >= inlined + 2 * KEYS);
+            assertTrue("every read ran inline", cluster.get(1).callOnInstance(() -> InlineRequests.inlineReadCount()) >= inlined + 2 * KEYS);
             long cold = wouldBlock(cluster);
             assertTrue("cold reads must give up the event loop", cold > 0);
             assertTrue("and finish on the request pool", cluster.get(1).callOnInstance(() -> StorageProxy.inlineReadsResumedCount()) > 0);

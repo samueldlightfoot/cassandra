@@ -187,9 +187,9 @@ import org.apache.cassandra.service.paxos.PaxosState;
 import org.apache.cassandra.service.paxos.v1.PrepareCallback;
 import org.apache.cassandra.service.paxos.v1.ProposeCallback;
 import org.apache.cassandra.service.reads.AbstractReadExecutor;
+import org.apache.cassandra.service.reads.InlineReads;
 import org.apache.cassandra.service.reads.ReadCallback;
 import org.apache.cassandra.service.reads.ReadCoordinator;
-import org.apache.cassandra.service.reads.ShardReads;
 import org.apache.cassandra.service.reads.range.RangeCommands;
 import org.apache.cassandra.service.reads.repair.ReadRepair;
 import org.apache.cassandra.service.reads.thresholds.CoordinatorWarnings;
@@ -197,8 +197,8 @@ import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tcm.membership.NodeState;
 import org.apache.cassandra.tcm.ownership.VersionedEndpoints;
 import org.apache.cassandra.tracing.Tracing;
-import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.InlineRequests;
 import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.triggers.TriggerExecutor;
 import org.apache.cassandra.utils.Clock;
@@ -1406,9 +1406,9 @@ public class StorageProxy implements StorageProxyMBean
         {
             // An inline write was checked when decoded; the schema may have changed since. Nothing is done yet, so
             // anything that could wait goes whole to the request pool, where it runs as it always has
-            if (isInlineWriteCoordinator() && !CqlShardRouter.mayCoordinateOnLoop(mutations, consistencyLevel, mutateAtomically))
+            if (isInlineWriteCoordinator() && !InlineRequests.mayCoordinateOnLoop(mutations, consistencyLevel, mutateAtomically))
             {
-                CqlShardRouter.markInlineWriteFallback();
+                InlineRequests.markInlineWriteFallback();
                 return mutateOffLoop(() -> mutateWithTriggersAsync(mutations, consistencyLevel, mutateAtomically, requestTime, preserveTimestamps));
             }
 
@@ -1467,10 +1467,10 @@ public class StorageProxy implements StorageProxyMBean
         }
     }
 
-    /** True if this thread is a native-transport event loop coordinating a write ({@link CqlShardRouter#INLINE_WRITES}). */
+    /** True if this thread is a native-transport event loop coordinating a write ({@link InlineRequests#INLINE_WRITES}). */
     private static boolean isInlineWriteCoordinator()
     {
-        return CqlShardRouter.INLINE_WRITES && NativeLoops.currentIndex() >= 0;
+        return InlineRequests.INLINE_WRITES && NativeLoops.currentIndex() >= 0;
     }
 
     /** Runs {@code write} on the request pool, which may park, with this request's thread-local context. */
@@ -2660,7 +2660,7 @@ public class StorageProxy implements StorageProxyMBean
                 if (gaveUp != null)
                 {
                     gaveUp.countGiveUp();
-                    CqlShardRouter.markInlineWriteLocalGiveUp();
+                    InlineRequests.markInlineWriteLocalGiveUp();
                     // execute, not maybeExecuteImmediately, which could run it right here
                     Stage.MUTATION.execute(this);
                     return;
@@ -2841,14 +2841,14 @@ public class StorageProxy implements StorageProxyMBean
     private static final Counter asyncReadsImmediate = Metrics.counter(ASYNC_READ_METRICS.createMetricName("AsyncReadsImmediate"));
     /** Async reads that waited for responses or the deadline, then resumed on the request pool. */
     private static final Counter asyncReadsResumed = Metrics.counter(ASYNC_READ_METRICS.createMetricName("AsyncReadsResumed"));
-    /** Inline reads (see {@link ShardReads#isInline}) that had to wait, e.g. a dropped local read: the event
+    /** Inline reads (see {@link InlineReads#isInline}) that had to wait, e.g. a dropped local read: the event
      *  loop is freed, and the read finishes on the request pool. */
     private static final Counter inlineReadsResumed = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsResumed"));
     /** Inline local reads that reached storage not in memory, gave up the event loop and were redone on
      *  {@link Stage#READ}. Chunk-cache misses and table read latencies include these aborted attempts. */
     private static final Counter inlineReadsWouldBlock = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlInlineReadsWouldBlock"));
 
-    /** QUORUM inline reads (see {@link CqlShardRouter#QUORUM_INLINE_READS}) finished on their event loop. */
+    /** QUORUM inline reads (see {@link InlineRequests#QUORUM_INLINE_READS}) finished on their event loop. */
     private static final Counter quorumInlineFinishedOnLoop = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsFinishedOnLoop"));
     /** QUORUM inline reads whose replicas disagreed: the read repair and the rest of the read ran on the request pool. */
     private static final Counter quorumInlineRepaired = Metrics.counter(ASYNC_READ_METRICS.createMetricName("CqlQuorumInlineReadsRepaired"));
@@ -2880,13 +2880,13 @@ public class StorageProxy implements StorageProxyMBean
      * enough replicas answer or the deadline passes, the rest of the read and the future's listeners run on
      * {@link Dispatcher#requestExecutor()} with the caller's thread-local context, or on the calling thread if
      * every response is already in. A QUORUM inline read finishes on its event loop instead (see
-     * {@link CqlShardRouter#QUORUM_INLINE_READS}). Other reads (serial, Accord) run {@link #read} now, or on the
+     * {@link InlineRequests#QUORUM_INLINE_READS}). Other reads (serial, Accord) run {@link #read} now, or on the
      * request pool if called inline.
      */
     public static Future<PartitionIterator> readAsync(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
         // Captured here: the read may finish on a task where the inline marker is no longer set
-        boolean inline = ShardReads.isInline();
+        boolean inline = InlineReads.isInline();
         try
         {
             if (!ASYNC_COORDINATOR_READS || consistencyLevel.isSerialConsistency())
@@ -3023,7 +3023,7 @@ public class StorageProxy implements StorageProxyMBean
         }
 
         asyncReadsResumed.inc();
-        if (loop == null && ShardReads.isInline())
+        if (loop == null && InlineReads.isInline())
             inlineReadsResumed.inc();
         AsyncPromise<PartitionIterator> result = new AsyncPromise<>();
         RequestContext context = new RequestContext();
@@ -3072,7 +3072,7 @@ public class StorageProxy implements StorageProxyMBean
      */
     private static EventLoop finishingLoop(SinglePartitionReadCommand.Group group, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
     {
-        if (!CqlShardRouter.QUORUM_INLINE_READS || !ShardReads.isInline() || group.queries.size() != 1
+        if (!InlineRequests.QUORUM_INLINE_READS || !InlineReads.isInline() || group.queries.size() != 1
             || (consistencyLevel != ConsistencyLevel.QUORUM && consistencyLevel != ConsistencyLevel.LOCAL_QUORUM))
             return null;
         ScheduledExecutorService scheduler = requestTime.timeoutScheduler();

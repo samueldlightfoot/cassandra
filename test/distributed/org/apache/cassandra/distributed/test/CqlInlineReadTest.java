@@ -36,8 +36,8 @@ import org.junit.Test;
 
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.net.Verb;
-import org.apache.cassandra.service.reads.ShardReads;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.service.reads.InlineReads;
+import org.apache.cassandra.transport.InlineRequests;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
@@ -78,7 +78,7 @@ public class CqlInlineReadTest extends TestBaseImpl
                                                                                          .build();
              Session session = driver.connect())
         {
-            assertTrue(cluster.get(1).callOnInstance(() -> CqlShardRouter.INLINE_READS));
+            assertTrue(cluster.get(1).callOnInstance(() -> InlineRequests.INLINE_READS));
 
             session.execute("CREATE KEYSPACE rf1 WITH replication = {'class':'SimpleStrategy','replication_factor':1}");
             session.execute("CREATE KEYSPACE rf3 WITH replication = {'class':'SimpleStrategy','replication_factor':3}");
@@ -159,7 +159,7 @@ public class CqlInlineReadTest extends TestBaseImpl
                                              .one().getInt(0));
             assertTrue("RF=3 CL ONE reads on a replica must run inline", inlined(cluster) >= inlinedBefore + ROWS);
             assertEquals("an inline read must not contact another replica", 0, readsSent.get());
-            assertEquals(0L, (long) cluster.get(1).callOnInstance(() -> ShardReads.inlineNotLocalCount()));
+            assertEquals(0L, (long) cluster.get(1).callOnInstance(() -> InlineReads.inlineNotLocalCount()));
 
             long inlinedMid = inlined(cluster);
             for (int i = 0; i < ROWS; i++)
@@ -173,11 +173,11 @@ public class CqlInlineReadTest extends TestBaseImpl
 
     private static long inlined(Cluster cluster)
     {
-        return cluster.get(1).callOnInstance(() -> CqlShardRouter.inlineReadCount());
+        return cluster.get(1).callOnInstance(() -> InlineRequests.inlineReadCount());
     }
 
     private static long ownerInline(Cluster cluster)
     {
-        return cluster.get(1).callOnInstance(() -> ShardReads.ownerInlineCount());
+        return cluster.get(1).callOnInstance(() -> InlineReads.ownerInlineCount());
     }
 }

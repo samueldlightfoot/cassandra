@@ -29,7 +29,7 @@ import org.apache.cassandra.db.ReadCommand;
 import org.apache.cassandra.io.util.ReadWouldBlockException;
 import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.metrics.DefaultNameFactory;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 
 import io.netty.util.concurrent.FastThreadLocal;
 
@@ -41,9 +41,9 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * Inline reads: a read the native-transport loop runs to completion ({@link #runInline}) also runs its local read
  * on that loop ({@link #runOnOwner}), optionally giving up the loop instead of blocking on storage.
  */
-public final class ShardReads
+public final class InlineReads
 {
-    private static final Logger logger = LoggerFactory.getLogger(ShardReads.class);
+    private static final Logger logger = LoggerFactory.getLogger(InlineReads.class);
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
     /** Local reads run inline on the event loop running an inline read. */
@@ -66,7 +66,7 @@ public final class ShardReads
         }
     };
 
-    private ShardReads() {}
+    private InlineReads() {}
 
     /** Whether inline reads refuse to block on storage. Resolved on the first inline read, when config is loaded. */
     private static final class Suspendable
@@ -106,7 +106,7 @@ public final class ShardReads
     /** @return true while this thread runs an inline read ({@link #runInline}). */
     public static boolean isInline()
     {
-        return CqlShardRouter.INLINE_READS && INLINE.get();
+        return InlineRequests.INLINE_READS && INLINE.get();
     }
 
     public static void markInlineNotLocal()

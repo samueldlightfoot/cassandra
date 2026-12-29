@@ -43,7 +43,7 @@ public final class NativeLoopRequestLimit
 {
     static final int CAP = CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT.getInt();
     // Requests handed to the request pool are bounded by its threads, as on trunk
-    private static final boolean ENABLED = CAP > 0 && (CqlShardRouter.INLINE_READS || CqlShardRouter.INLINE_WRITES);
+    private static final boolean ENABLED = CAP > 0 && (InlineRequests.INLINE_READS || InlineRequests.INLINE_WRITES);
 
     private static final Queue<NativeLoopRequestLimit> all = new ConcurrentLinkedQueue<>();
     private static final FastThreadLocal<NativeLoopRequestLimit> current = new FastThreadLocal<NativeLoopRequestLimit>()

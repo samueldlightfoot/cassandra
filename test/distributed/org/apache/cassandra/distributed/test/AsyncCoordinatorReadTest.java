@@ -47,7 +47,7 @@ import org.apache.cassandra.distributed.api.IIsolatedExecutor.SerializableCallab
 import org.apache.cassandra.metrics.ClientRequestsMetricsHolder;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.service.StorageProxy;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -237,17 +237,17 @@ public class AsyncCoordinatorReadTest extends TestBaseImpl
         CQL_INLINE_READS.setString("true");
         try (Cluster cluster = cluster(); com.datastax.driver.core.Cluster driver = driver(cluster); Session session = driver.connect())
         {
-            assertTrue(cluster.get(1).callOnInstance(() -> CqlShardRouter.INLINE_READS));
+            assertTrue(cluster.get(1).callOnInstance(() -> InlineRequests.INLINE_READS));
             populate(session, "speculative_retry = '99p'");
 
-            long inlinedBefore = cluster.get(1).callOnInstance(() -> CqlShardRouter.inlineReadCount());
+            long inlinedBefore = cluster.get(1).callOnInstance(() -> InlineRequests.inlineReadCount());
             long immediateBefore = cluster.get(1).callOnInstance(() -> StorageProxy.asyncReadsImmediateCount());
             long resumedBefore = resumed(cluster);
             PreparedStatement byKey = session.prepare("SELECT c, v FROM ks.tbl WHERE k = ?");
             for (int k = 0; k < KEYS; k++)
                 assertEquals(CLUSTERINGS, session.execute(byKey.bind(k).setConsistencyLevel(ConsistencyLevel.ONE)).all().size());
 
-            assertTrue(cluster.get(1).callOnInstance(() -> CqlShardRouter.inlineReadCount()) >= inlinedBefore + KEYS);
+            assertTrue(cluster.get(1).callOnInstance(() -> InlineRequests.inlineReadCount()) >= inlinedBefore + KEYS);
             assertTrue("an inline read has its only response by the time it is sent",
                        cluster.get(1).callOnInstance(() -> StorageProxy.asyncReadsImmediateCount()) >= immediateBefore + KEYS);
             assertEquals(resumedBefore, resumed(cluster));

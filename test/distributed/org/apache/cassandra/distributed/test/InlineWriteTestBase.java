@@ -42,7 +42,7 @@ import org.apache.cassandra.metrics.StorageMetrics;
 import org.apache.cassandra.net.OutboundConnections;
 import org.apache.cassandra.net.ReplicaWriteLoopRouter;
 import org.apache.cassandra.service.StorageProxy;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 import org.apache.cassandra.utils.FBUtilities;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
@@ -212,14 +212,14 @@ public abstract class InlineWriteTestBase extends TestBaseImpl
                 for (WriteWouldBlockException.Reason reason : WriteWouldBlockException.Reason.values())
                     continuations += WriteWouldBlockException.continuationCount(reason);
                 return new long[]{
-                    CqlShardRouter.inlineWriteCount(),
-                    CqlShardRouter.inlineWriteFallbackCount(),
-                    CqlShardRouter.inlineWriteLocalGiveUpCount(),
+                    InlineRequests.inlineWriteCount(),
+                    InlineRequests.inlineWriteFallbackCount(),
+                    InlineRequests.inlineWriteLocalGiveUpCount(),
                     StorageProxy.writesCompletedOnLoopCount(),
                     OutboundConnections.loopSendCount(),
                     StorageMetrics.totalHints.getCount(),
                     continuations,
-                    CqlShardRouter.quorumInlineReadCount()
+                    InlineRequests.quorumInlineReadCount()
                 };
             });
             c.inlineWrites = v[0];

@@ -91,9 +91,9 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
  * <p>Skeleton scope: single-column partition keys only. A composite key needs {@code CompositeType}
  * assembly from the bound components; until that is built such reads fall back (correct, unoptimized).
  */
-public final class CqlShardRouter
+public final class InlineRequests
 {
-    private static final Logger logger = LoggerFactory.getLogger(CqlShardRouter.class);
+    private static final Logger logger = LoggerFactory.getLogger(InlineRequests.class);
     private static final NoSpamLogger noSpamLogger = NoSpamLogger.getLogger(logger, 1, TimeUnit.MINUTES);
     // Counters live under the native-transport "Client" metric group (a statically-registered group),
     // mirroring the internode sibling which registers under "Messaging"; a bespoke group would need
@@ -144,7 +144,7 @@ public final class CqlShardRouter
     // so a stale metadata snapshot can never be served. The value never references the statement key.
     private static final Cache<SelectStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
 
-    private CqlShardRouter() {}
+    private InlineRequests() {}
 
     public static long inlineReadCount() { return inlineReads.getCount(); }
     public static long quorumInlineReadCount() { return quorumInlineReads.getCount(); }
@@ -351,7 +351,7 @@ public final class CqlShardRouter
 
         // The metadata-snapshot-invariant part of the predicate is memoized per statement; only the
         // runtime-mutable gates and the per-key work below are re-evaluated each request.
-        Plan plan = PLANS.get((SelectStatement) prepared.statement, CqlShardRouter::computePlan);
+        Plan plan = PLANS.get((SelectStatement) prepared.statement, InlineRequests::computePlan);
         if (!plan.routable)
             return null;
 

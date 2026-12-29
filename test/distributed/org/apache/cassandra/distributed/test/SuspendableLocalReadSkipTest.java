@@ -31,7 +31,7 @@ import org.junit.Test;
 
 import org.apache.cassandra.cache.ChunkCache;
 import org.apache.cassandra.distributed.Cluster;
-import org.apache.cassandra.service.reads.ShardReads;
+import org.apache.cassandra.service.reads.InlineReads;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
@@ -99,6 +99,6 @@ public class SuspendableLocalReadSkipTest extends TestBaseImpl
 
     private static long skipped(Cluster cluster)
     {
-        return cluster.get(1).callOnInstance(() -> ShardReads.inlineSkippedCount());
+        return cluster.get(1).callOnInstance(() -> InlineReads.inlineSkippedCount());
     }
 }

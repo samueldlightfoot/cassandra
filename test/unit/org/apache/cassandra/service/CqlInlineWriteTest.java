@@ -62,8 +62,8 @@ import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.schema.Schema;
 import org.apache.cassandra.tcm.Epoch;
-import org.apache.cassandra.transport.CqlShardRouter;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.InlineRequests;
 import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.transport.messages.ExecuteMessage;
 import org.apache.cassandra.transport.messages.ResultMessage;
@@ -104,7 +104,7 @@ public class CqlInlineWriteTest extends CQLTester
         loops = new NioEventLoopGroup(2);
         NativeLoops.register(loops);
         requireNetwork(server -> server.withEventLoopGroup(loops), cluster -> {});
-        assertTrue(CqlShardRouter.INLINE_WRITES);
+        assertTrue(InlineRequests.INLINE_WRITES);
     }
 
     @AfterClass
@@ -146,13 +146,13 @@ public class CqlInlineWriteTest extends CQLTester
         ModificationStatement insert = statement("INSERT INTO %s (k, v) VALUES (?, ?)");
         for (ConsistencyLevel cl : new ConsistencyLevel[]{ ConsistencyLevel.ONE, ConsistencyLevel.LOCAL_ONE, ConsistencyLevel.QUORUM,
                                                            ConsistencyLevel.LOCAL_QUORUM, ConsistencyLevel.EACH_QUORUM, ConsistencyLevel.ALL })
-            assertTrue(cl.toString(), CqlShardRouter.mayWriteOnLoop(insert, cl));
-        assertTrue(CqlShardRouter.mayWriteOnLoop(statement("UPDATE %s SET v = ? WHERE k = ?"), ConsistencyLevel.QUORUM));
-        assertTrue(CqlShardRouter.mayWriteOnLoop(statement("DELETE FROM %s WHERE k = ?"), ConsistencyLevel.QUORUM));
-        assertTrue("appending to a list reads nothing", CqlShardRouter.mayWriteOnLoop(statement("UPDATE %s SET l = l + ? WHERE k = ?"), ConsistencyLevel.QUORUM));
+            assertTrue(cl.toString(), InlineRequests.mayWriteOnLoop(insert, cl));
+        assertTrue(InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET v = ? WHERE k = ?"), ConsistencyLevel.QUORUM));
+        assertTrue(InlineRequests.mayWriteOnLoop(statement("DELETE FROM %s WHERE k = ?"), ConsistencyLevel.QUORUM));
+        assertTrue("appending to a list reads nothing", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET l = l + ? WHERE k = ?"), ConsistencyLevel.QUORUM));
 
         createIndex("CREATE INDEX ON %s(v) USING 'sai'");
-        assertTrue("a non-vector SAI index qualifies", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
+        assertTrue("a non-vector SAI index qualifies", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
     }
 
     @Test
@@ -160,47 +160,47 @@ public class CqlInlineWriteTest extends CQLTester
     {
         ModificationStatement insert = statement("INSERT INTO %s (k, v) VALUES (?, ?)");
         for (ConsistencyLevel cl : new ConsistencyLevel[]{ ConsistencyLevel.ANY, ConsistencyLevel.NODE_LOCAL, ConsistencyLevel.SERIAL, ConsistencyLevel.LOCAL_SERIAL })
-            assertFalse(cl.toString(), CqlShardRouter.mayWriteOnLoop(insert, cl));
-        assertFalse("LWT", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?) IF NOT EXISTS"), ConsistencyLevel.QUORUM));
-        assertFalse("read before write", CqlShardRouter.mayWriteOnLoop(statement("UPDATE %s SET l[0] = ? WHERE k = ?"), ConsistencyLevel.QUORUM));
-        assertFalse("several partitions", CqlShardRouter.mayWriteOnLoop(statement("UPDATE %s SET v = ? WHERE k IN (?, ?)"), ConsistencyLevel.QUORUM));
+            assertFalse(cl.toString(), InlineRequests.mayWriteOnLoop(insert, cl));
+        assertFalse("LWT", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?) IF NOT EXISTS"), ConsistencyLevel.QUORUM));
+        assertFalse("read before write", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET l[0] = ? WHERE k = ?"), ConsistencyLevel.QUORUM));
+        assertFalse("several partitions", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET v = ? WHERE k IN (?, ?)"), ConsistencyLevel.QUORUM));
 
         DatabaseDescriptor.setPartitionDenylistEnabled(true);
         DatabaseDescriptor.setDenylistWritesEnabled(true);
-        assertFalse("a denylist miss reads synchronously", CqlShardRouter.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
+        assertFalse("a denylist miss reads synchronously", InlineRequests.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
     }
 
     @Test
     public void tablesThatWaitAreExcluded() throws Throwable
     {
         createTable("CREATE TABLE %s (k int PRIMARY KEY, c counter) WITH memtable = 'trie'");
-        assertFalse("counter", CqlShardRouter.mayWriteOnLoop(statement("UPDATE %s SET c = c + 1 WHERE k = ?"), ConsistencyLevel.QUORUM));
+        assertFalse("counter", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET c = c + 1 WHERE k = ?"), ConsistencyLevel.QUORUM));
 
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v int) WITH memtable = 'skiplist'");
-        assertFalse("not TrieMemtable", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
+        assertFalse("not TrieMemtable", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
 
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v int) WITH memtable = 'trie'");
         createIndex("CREATE INDEX ON %s(v)");
-        assertFalse("legacy secondary index", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
+        assertFalse("legacy secondary index", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
 
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v vector<float, 2>) WITH memtable = 'trie'");
         createIndex("CREATE INDEX ON %s(v) USING 'sai'");
-        assertFalse("vector index", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
+        assertFalse("vector index", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
 
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v int) WITH memtable = 'trie' AND transactional_mode = 'full'");
-        assertFalse("transactional", CqlShardRouter.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
+        assertFalse("transactional", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?)"), ConsistencyLevel.QUORUM));
 
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v int) WITH memtable = 'trie'");
         ModificationStatement insert = statement("INSERT INTO %s (k, v) VALUES (?, ?)");
         execute("CREATE TRIGGER trigger_1 ON %s USING '" + NoOpTrigger.class.getName() + "'");
-        assertFalse("trigger", CqlShardRouter.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
+        assertFalse("trigger", InlineRequests.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
         execute("DROP TRIGGER trigger_1 ON %s");
-        assertTrue(CqlShardRouter.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
+        assertTrue(InlineRequests.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
 
         DatabaseDescriptor.setCDCEnabled(true);
         try
         {
-            assertFalse("CDC on the node", CqlShardRouter.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
+            assertFalse("CDC on the node", InlineRequests.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
         }
         finally
         {
@@ -210,7 +210,7 @@ public class CqlInlineWriteTest extends CQLTester
         DatabaseDescriptor.setCommitLogSync(Config.CommitLogSync.batch);
         try
         {
-            assertFalse("a commit log that waits for the disk", CqlShardRouter.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
+            assertFalse("a commit log that waits for the disk", InlineRequests.mayWriteOnLoop(insert, ConsistencyLevel.QUORUM));
         }
         finally
         {
@@ -222,17 +222,17 @@ public class CqlInlineWriteTest extends CQLTester
     public void mutationsAreRecheckedWhenCoordinated()
     {
         Mutation mutation = mutation(1);
-        assertTrue(CqlShardRouter.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, false));
-        assertFalse("logged batch", CqlShardRouter.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, true));
-        assertFalse("several partitions", CqlShardRouter.mayCoordinateOnLoop(List.of(mutation, mutation(2)), ConsistencyLevel.QUORUM, false));
-        assertFalse("CL ANY", CqlShardRouter.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.ANY, false));
+        assertTrue(InlineRequests.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, false));
+        assertFalse("logged batch", InlineRequests.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, true));
+        assertFalse("several partitions", InlineRequests.mayCoordinateOnLoop(List.of(mutation, mutation(2)), ConsistencyLevel.QUORUM, false));
+        assertFalse("CL ANY", InlineRequests.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.ANY, false));
 
         PartitionUpdate.SimpleBuilder local = PartitionUpdate.simpleBuilder(Schema.instance.getTableMetadata("system", "local"), "local");
         local.row().add("cluster_name", "x");
-        assertFalse("local system keyspace", CqlShardRouter.mayCoordinateOnLoop(List.of(local.buildAsMutation()), ConsistencyLevel.ONE, false));
+        assertFalse("local system keyspace", InlineRequests.mayCoordinateOnLoop(List.of(local.buildAsMutation()), ConsistencyLevel.ONE, false));
 
         createView("CREATE MATERIALIZED VIEW %s AS SELECT k, v FROM %s WHERE k IS NOT NULL AND v IS NOT NULL PRIMARY KEY (v, k)");
-        assertFalse("a view created after the request was decoded", CqlShardRouter.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, false));
+        assertFalse("a view created after the request was decoded", InlineRequests.mayCoordinateOnLoop(List.of(mutation), ConsistencyLevel.QUORUM, false));
     }
 
     @Test
@@ -240,21 +240,21 @@ public class CqlInlineWriteTest extends CQLTester
     {
         ResultMessage.Prepared prepared = prepare("INSERT INTO %s (k, v) VALUES (?, ?)");
         ModificationStatement statement = (ModificationStatement) QueryProcessor.instance.getPrepared(prepared.statementId).statement;
-        long writes = CqlShardRouter.inlineWriteCount(), fallbacks = CqlShardRouter.inlineWriteFallbackCount();
+        long writes = InlineRequests.inlineWriteCount(), fallbacks = InlineRequests.inlineWriteFallbackCount();
         assertTrue(isInlineWrite(prepared));
 
         String view = createView("CREATE MATERIALIZED VIEW %s AS SELECT k, v FROM %s WHERE k IS NOT NULL AND v IS NOT NULL PRIMARY KEY (v, k)");
-        assertFalse("the statement prepared before the view no longer qualifies", CqlShardRouter.mayWriteOnLoop(statement, ConsistencyLevel.QUORUM));
+        assertFalse("the statement prepared before the view no longer qualifies", InlineRequests.mayWriteOnLoop(statement, ConsistencyLevel.QUORUM));
         assertFalse(isInlineWrite(reprepareIfEvicted(prepared)));
         dropView(view);
         assertTrue(isInlineWrite(reprepareIfEvicted(prepared)));
 
         execute("ALTER TABLE %s WITH cdc = true");
-        assertFalse("the statement prepared before CDC no longer qualifies", CqlShardRouter.mayWriteOnLoop(statement, ConsistencyLevel.QUORUM));
+        assertFalse("the statement prepared before CDC no longer qualifies", InlineRequests.mayWriteOnLoop(statement, ConsistencyLevel.QUORUM));
         assertFalse(isInlineWrite(reprepareIfEvicted(prepared)));
 
-        assertEquals(2, CqlShardRouter.inlineWriteCount() - writes);
-        assertEquals(2, CqlShardRouter.inlineWriteFallbackCount() - fallbacks);
+        assertEquals(2, InlineRequests.inlineWriteCount() - writes);
+        assertEquals(2, InlineRequests.inlineWriteFallbackCount() - fallbacks);
     }
 
     @Test
@@ -263,20 +263,20 @@ public class CqlInlineWriteTest extends CQLTester
         Session session = sessionNet();
         PreparedStatement insert = session.prepare(formatQuery("INSERT INTO %s (k, v) VALUES (?, ?)"));
         ColumnFamilyStore cfs = getCurrentColumnFamilyStore();
-        long writes = CqlShardRouter.inlineWriteCount(), applied = cfs.metric.writeLatency.latency.getCount();
+        long writes = InlineRequests.inlineWriteCount(), applied = cfs.metric.writeLatency.latency.getCount();
         for (int k = 0; k < 20; k++)
             session.execute(insert.bind(k, k * 10).setConsistencyLevel(k % 2 == 0 ? com.datastax.driver.core.ConsistencyLevel.QUORUM
                                                                                  : com.datastax.driver.core.ConsistencyLevel.ONE));
-        assertEquals(20, CqlShardRouter.inlineWriteCount() - writes);
+        assertEquals(20, InlineRequests.inlineWriteCount() - writes);
         assertEquals(20, cfs.metric.writeLatency.latency.getCount() - applied);
         for (int k = 0; k < 20; k++)
             assertRows(execute("SELECT v FROM %s WHERE k = ?", k), row(k * 10));
 
         PreparedStatement cas = session.prepare(formatQuery("INSERT INTO %s (k, v) VALUES (?, ?) IF NOT EXISTS"));
-        long fallbacks = CqlShardRouter.inlineWriteFallbackCount();
+        long fallbacks = InlineRequests.inlineWriteFallbackCount();
         session.execute(cas.bind(100, 1));
         session.execute(insert.bind(101, 1).setConsistencyLevel(com.datastax.driver.core.ConsistencyLevel.ANY));
-        assertEquals("LWT and CL ANY take the request pool", 2, CqlShardRouter.inlineWriteFallbackCount() - fallbacks);
+        assertEquals("LWT and CL ANY take the request pool", 2, InlineRequests.inlineWriteFallbackCount() - fallbacks);
         assertRows(execute("SELECT v FROM %s WHERE k IN (100, 101)"), row(1), row(1));
     }
 
@@ -286,7 +286,7 @@ public class CqlInlineWriteTest extends CQLTester
         Session session = sessionNet();
         PreparedStatement insert = session.prepare(formatQuery("INSERT INTO %s (k, v) VALUES (?, ?)"));
         ColumnFamilyStore cfs = getCurrentColumnFamilyStore();
-        long gaveUp = CqlShardRouter.inlineWriteLocalGiveUpCount(), applied = cfs.metric.writeLatency.latency.getCount();
+        long gaveUp = InlineRequests.inlineWriteLocalGiveUpCount(), applied = cfs.metric.writeLatency.latency.getCount();
         int writes = 5;
         for (int k = 0; k < writes; k++)
         {
@@ -294,7 +294,7 @@ public class CqlInlineWriteTest extends CQLTester
             // The redo asks for a sync, which ends the lag: lag each write afresh
             withSyncLag(() -> session.execute(insert.bind(key, key).setConsistencyLevel(com.datastax.driver.core.ConsistencyLevel.QUORUM)));
         }
-        assertEquals(writes, CqlShardRouter.inlineWriteLocalGiveUpCount() - gaveUp);
+        assertEquals(writes, InlineRequests.inlineWriteLocalGiveUpCount() - gaveUp);
         assertEquals("applied once each", writes, cfs.metric.writeLatency.latency.getCount() - applied);
         for (int k = 0; k < writes; k++)
             assertRows(execute("SELECT v FROM %s WHERE k = ?", k), row(k));
@@ -314,7 +314,7 @@ public class CqlInlineWriteTest extends CQLTester
                                                              EndpointsForToken.empty(mutation.key().getToken()),
                                                              replicas, replicas, replicas, cm -> null, Epoch.EMPTY);
         CountingHandler handler = new CountingHandler(plan);
-        long gaveUp = CqlShardRouter.inlineWriteLocalGiveUpCount(), applied = cfs.metric.writeLatency.latency.getCount();
+        long gaveUp = InlineRequests.inlineWriteLocalGiveUpCount(), applied = cfs.metric.writeLatency.latency.getCount();
 
         withSyncLag(() -> onLoop(() -> {
             StorageProxy.sendToHintedReplicas(mutation, plan, handler, DatabaseDescriptor.getLocator().local().datacenter,
@@ -324,7 +324,7 @@ public class CqlInlineWriteTest extends CQLTester
         for (int i = 0; i < 100 && handler.localAcks.get() == 0; i++)
             Thread.sleep(50);
 
-        assertEquals("the local apply gave up", 1, CqlShardRouter.inlineWriteLocalGiveUpCount() - gaveUp);
+        assertEquals("the local apply gave up", 1, InlineRequests.inlineWriteLocalGiveUpCount() - gaveUp);
         assertEquals("acknowledged once, by the redo", 1, handler.localAcks.get());
         assertEquals("a give-up is not a failure", 0, handler.localFailures.get());
         assertEquals("applied once", 1, cfs.metric.writeLatency.latency.getCount() - applied);
@@ -354,7 +354,7 @@ public class CqlInlineWriteTest extends CQLTester
     {
         QueryOptions options = QueryOptions.forInternalCalls(ConsistencyLevel.QUORUM, List.of(ByteBufferUtil.bytes(1), ByteBufferUtil.bytes(2)));
         ExecuteMessage execute = new ExecuteMessage(prepared.statementId, prepared.resultMetadataId, options);
-        return onLoop(() -> CqlShardRouter.isInlineWrite(execute));
+        return onLoop(() -> InlineRequests.isInlineWrite(execute));
     }
 
     private static <T> T onLoop(Callable<T> call) throws Exception

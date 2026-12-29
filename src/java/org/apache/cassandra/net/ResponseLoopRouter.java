@@ -30,7 +30,7 @@ import org.apache.cassandra.concurrent.ExecutorLocals;
 import org.apache.cassandra.metrics.DefaultNameFactory;
 import org.apache.cassandra.metrics.MessagingMetrics;
 import org.apache.cassandra.tcm.ClusterMetadata;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 import org.apache.cassandra.utils.NoSpamLogger;
 
 import io.netty.util.concurrent.EventExecutor;
@@ -63,7 +63,7 @@ public final class ResponseLoopRouter
     /** See {@code CQL_WRITE_RESPONSES_ON_LOOP}. Read once at startup. */
     public static final boolean WRITE_RESPONSES_ON_LOOP = CQL_WRITE_RESPONSES_ON_LOOP.getBoolean();
 
-    private static final boolean ENABLED = CqlShardRouter.QUORUM_INLINE_READS || WRITE_RESPONSES_ON_LOOP;
+    private static final boolean ENABLED = InlineRequests.QUORUM_INLINE_READS || WRITE_RESPONSES_ON_LOOP;
 
     private ResponseLoopRouter() {}
 

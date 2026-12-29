@@ -42,7 +42,7 @@ import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.net.ResponseLoopRouter;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.service.StorageProxy;
-import org.apache.cassandra.transport.CqlShardRouter;
+import org.apache.cassandra.transport.InlineRequests;
 
 import jdk.jfr.consumer.RecordedEvent;
 
@@ -249,8 +249,8 @@ public class QuorumInlineReadTest extends TestBaseImpl
         {
             Counts c = new Counts();
             long[] v = cluster.get(1).callOnInstance(() -> new long[]{
-                CqlShardRouter.inlineReadCount(),
-                CqlShardRouter.quorumInlineReadCount(),
+                InlineRequests.inlineReadCount(),
+                InlineRequests.quorumInlineReadCount(),
                 StorageProxy.quorumInlineFinishedOnLoopCount(),
                 StorageProxy.quorumInlineRepairedCount(),
                 StorageProxy.quorumInlineLoopRejectedCount(),

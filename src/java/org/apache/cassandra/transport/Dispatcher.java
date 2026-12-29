@@ -41,7 +41,7 @@ import org.apache.cassandra.metrics.ClientMetrics;
 import org.apache.cassandra.net.FrameEncoder;
 import org.apache.cassandra.service.ClientWarn;
 import org.apache.cassandra.service.QueryState;
-import org.apache.cassandra.service.reads.ShardReads;
+import org.apache.cassandra.service.reads.InlineReads;
 import org.apache.cassandra.service.reads.thresholds.CoordinatorWarnings;
 import org.apache.cassandra.service.writes.thresholds.CoordinatorWriteWarnings;
 import org.apache.cassandra.transport.ClientResourceLimits.Overload;
@@ -150,16 +150,16 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
         // Inline reads: a read this node can serve alone runs to completion here on the event loop, crossing no
         // threads. processRequest turns any failure into an error response, so nothing escapes onto the loop.
         // Flag-off, INLINE_READS is false and this is skipped.
-        if (CqlShardRouter.INLINE_READS && !isAuthQuery && CqlShardRouter.isInlineRead(request))
+        if (InlineRequests.INLINE_READS && !isAuthQuery && InlineRequests.isInlineRead(request))
         {
-            ShardReads.runInline(new RequestProcessor(channel, request, forFlusher, backpressure));
+            InlineReads.runInline(new RequestProcessor(channel, request, forFlusher, backpressure));
             ClientMetrics.instance.markRequestDispatched();
             return;
         }
 
         // Inline writes: an eligible write is coordinated here, sending to its replicas and applying locally without
         // waiting; the acknowledgements finish it on this loop. Never throws, as above.
-        if (CqlShardRouter.INLINE_WRITES && !isAuthQuery && CqlShardRouter.isInlineWrite(request))
+        if (InlineRequests.INLINE_WRITES && !isAuthQuery && InlineRequests.isInlineWrite(request))
         {
             new RequestProcessor(channel, request, forFlusher, backpressure).run();
             ClientMetrics.instance.markRequestDispatched();

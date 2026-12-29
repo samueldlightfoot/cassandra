@@ -188,7 +188,7 @@ public abstract class AbstractReadExecutor
             logger.trace("reading {} locally", readCommand.isDigestQuery() ? "digest" : "data");
             LocalReadRunnable localRead = new LocalReadRunnable(readCommand, handler, requestTime);
             // An inline read runs its local read on the event loop running it; else the shared read stage.
-            if (ShardReads.runOnOwner(command, localRead))
+            if (InlineReads.runOnOwner(command, localRead))
                 return;
             Stage.READ.maybeExecuteImmediately(localRead);
         }
@@ -240,14 +240,14 @@ public abstract class AbstractReadExecutor
         // An inline read runs on the event loop that decoded it, which must never wait on another node: contact
         // only the local replica (the snitch may rank a remote one first) and never speculate. Other CLs reach
         // here only from reads nested in the request (e.g. an auth miss) and keep their normal plan.
-        if (ShardReads.isInline() && (consistencyLevel == ConsistencyLevel.ONE || consistencyLevel == ConsistencyLevel.LOCAL_ONE))
+        if (InlineReads.isInline() && (consistencyLevel == ConsistencyLevel.ONE || consistencyLevel == ConsistencyLevel.LOCAL_ONE))
         {
             Replica self = replicaPlan.readCandidates().selfIfPresent();
             if (self != null && self.isFull())
                 return new NeverSpeculatingReadExecutor(coordinator, cfs, command,
                                                         replicaPlan.withContacts(EndpointsForToken.of(replicaPlan.contacts().token(), self)),
                                                         requestTime, false);
-            ShardReads.markInlineNotLocal();
+            InlineReads.markInlineNotLocal();
         }
 
         // Speculative retry is disabled *OR*
