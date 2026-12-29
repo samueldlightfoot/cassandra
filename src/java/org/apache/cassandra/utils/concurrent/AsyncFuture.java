@@ -149,7 +149,8 @@ public class AsyncFuture<V> extends AbstractFuture<V>
     @Override
     public AbstractFuture<V> addCallback(BiConsumer<? super V, Throwable> callback)
     {
-        if (isDone() && notifyExecutor() == null && listenersUpdater.compareAndSet(this, null, NOTIFYING))
+        if (INLINE_WHEN_DONE
+            && isDone() && notifyExecutor() == null && listenersUpdater.compareAndSet(this, null, NOTIFYING))
         {
             try
             {
@@ -203,7 +204,8 @@ public class AsyncFuture<V> extends AbstractFuture<V>
     @Override
     protected <T> Future<T> map(AbstractFuture<T> result, Function<? super V, ? extends T> mapper, @Nullable Executor executor)
     {
-        if (isDone() && executor == null && notifyExecutor() == null && listenersUpdater.compareAndSet(this, null, NOTIFYING))
+        if (INLINE_WHEN_DONE
+            && isDone() && executor == null && notifyExecutor() == null && listenersUpdater.compareAndSet(this, null, NOTIFYING))
         {
             try
             {

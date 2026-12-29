@@ -30,6 +30,7 @@ import java.util.function.Function;
 
 import javax.annotation.Nullable;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.util.concurrent.AsyncFunction;
 import com.google.common.util.concurrent.FutureCallback;
@@ -50,6 +51,7 @@ import io.netty.util.concurrent.GenericFutureListener;
 import io.netty.util.internal.ThrowableUtil;
 
 import static java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.utils.concurrent.ListenerList.notifyListener;
 
 /**
@@ -73,6 +75,13 @@ public abstract class AbstractFuture<V> implements Future<V>
     protected static final FailureHolder UNSET = new FailureHolder(null);
     protected static final FailureHolder UNCANCELLABLE = new FailureHolder(null);
     protected static final FailureHolder CANCELLED = new FailureHolder(ThrowableUtil.unknownStackTrace(new CancellationException(), AbstractFuture.class, "cancel(...)"));
+
+    /**
+     * Run a callback or mapper added to an already-completed future directly, without a listener node. Read here, not
+     * from {@code Dispatcher.ASYNC_REQUESTS}: this package must not depend on the transport. Read once at startup.
+     */
+    @VisibleForTesting
+    public static final boolean INLINE_WHEN_DONE = CQL_ASYNC_REQUESTS.getBoolean();
 
     static class FailureHolder
     {
@@ -340,6 +349,22 @@ public abstract class AbstractFuture<V> implements Future<V>
      */
     protected <T> Future<T> map(AbstractFuture<T> result, Function<? super V, ? extends T> mapper, @Nullable Executor executor)
     {
+        if (!INLINE_WHEN_DONE)
+        {
+            addListener(() -> {
+                try
+                {
+                    if (isSuccess()) result.trySet(mapper.apply(getNow()));
+                    else result.tryFailure(cause());
+                }
+                catch (Throwable t)
+                {
+                    result.tryFailure(t);
+                    throw t;
+                }
+            }, executor);
+            return result;
+        }
         appendListener(new MapListener<>(this, result, mapper, executor));
         return result;
     }

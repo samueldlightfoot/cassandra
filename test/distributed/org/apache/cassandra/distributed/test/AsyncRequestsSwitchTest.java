@@ -48,6 +48,7 @@ import org.apache.cassandra.service.AbstractWriteResponseHandler;
 import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.Dispatcher;
 import org.apache.cassandra.transport.Message;
+import org.apache.cassandra.utils.concurrent.AbstractFuture;
 
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.takesArguments;
@@ -70,6 +71,7 @@ public class AsyncRequestsSwitchTest extends TestBaseImpl
         try (Cluster cluster = cluster())
         {
             assertFalse(cluster.get(1).callOnInstance(() -> Dispatcher.ASYNC_REQUESTS));
+            assertFalse(cluster.get(1).callOnInstance(() -> AbstractFuture.INLINE_WHEN_DONE));
             runWorkload(cluster);
             for (String method : ASYNC_ENTRY_POINTS)
                 assertEquals(method, 0L, calls(cluster, method));
@@ -86,6 +88,7 @@ public class AsyncRequestsSwitchTest extends TestBaseImpl
         try (Cluster cluster = cluster())
         {
             assertTrue(cluster.get(1).callOnInstance(() -> Dispatcher.ASYNC_REQUESTS));
+            assertTrue(cluster.get(1).callOnInstance(() -> AbstractFuture.INLINE_WHEN_DONE));
             runWorkload(cluster);
             for (String method : ASYNC_ENTRY_POINTS)
                 assertTrue(method, calls(cluster, method) > 0);
