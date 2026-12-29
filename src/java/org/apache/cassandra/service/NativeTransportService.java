@@ -79,14 +79,14 @@ public class NativeTransportService
             EpollEventLoopGroup group = new EpollEventLoopGroup(loops, NativeLoops.threadFactory(EpollEventLoopGroup.class), LoopIdle.selectStrategyFactory());
             group.setIoRatio(ioRatio);
             workerGroup = group;
-            logger.info("Netty using native Epoll event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH);
+            logger.info("Netty using native Epoll event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={}, async_requests={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH, Dispatcher.ASYNC_REQUESTS);
         }
         else
         {
             NioEventLoopGroup group = new NioEventLoopGroup(loops, NativeLoops.threadFactory(NioEventLoopGroup.class), SelectorProvider.provider(), LoopIdle.selectStrategyFactory());
             group.setIoRatio(ioRatio);
             workerGroup = group;
-            logger.info("Netty using Java NIO event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH);
+            logger.info("Netty using Java NIO event loop ({} loops, native_loop_io_ratio={}, native_loop_max_requests_in_flight={}, nowait_reads_known_length={}, async_requests={})", group.executorCount(), ioRatio, NativeLoopRequestLimit.effectiveCap(), ChannelProxy.KNOWN_LENGTH, Dispatcher.ASYNC_REQUESTS);
         }
 
         NativeLoops.register(workerGroup);

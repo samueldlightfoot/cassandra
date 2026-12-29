@@ -43,6 +43,7 @@ import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.InlineRequests;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS_MIN_HIT_PERCENT;
@@ -62,6 +63,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     public void flags()
     {
         // Read once at class-init inside each instance, so they must be set before the instances start.
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_READS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         SUSPENDABLE_READS.setString("true");
@@ -71,6 +73,7 @@ public class SuspendableLocalReadTest extends TestBaseImpl
     @After
     public void resetFlags()
     {
+        CQL_ASYNC_REQUESTS.reset();
         CQL_INLINE_READS.reset();
         ASYNC_COORDINATOR_READS.reset();
         SUSPENDABLE_READS.reset();

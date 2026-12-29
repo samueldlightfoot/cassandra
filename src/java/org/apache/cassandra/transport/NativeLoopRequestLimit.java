@@ -42,7 +42,7 @@ import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 public final class NativeLoopRequestLimit
 {
     static final int CAP = CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT.getInt();
-    // Requests handed to the request pool are bounded by its threads, as on trunk
+    // Requests handed to the request pool are bounded by the in-flight byte limits (and, run synchronously, its threads)
     private static final boolean ENABLED = CAP > 0 && (InlineRequests.INLINE_READS || InlineRequests.INLINE_WRITES);
 
     private static final Queue<NativeLoopRequestLimit> all = new ConcurrentLinkedQueue<>();

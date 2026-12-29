@@ -69,7 +69,7 @@ public enum CassandraRelevantProperties
     ARTIFICIAL_LATENCY_VERBS("cassandra.artificial_latency_verbs"),
     /** Coordinate an eligible single-partition CQL read without parking a request thread on replica responses:
      * the read is sent from the request thread, and building the response resumes on the request pool once enough
-     * replicas answer or the deadline passes. Experimental. Read once at startup. */
+     * replicas answer or the deadline passes. Experimental. Needs {@link #CQL_ASYNC_REQUESTS}. Read once at startup. */
     ASYNC_COORDINATOR_READS("cassandra.tpc.async_coordinator_reads", "false"),
     ASYNC_PROFILER_ENABLED("cassandra.async_profiler.enabled", "false"),
     ASYNC_PROFILER_UNSAFE_MODE("cassandra.async_profiler.unsafe_mode", "false"),
@@ -205,11 +205,16 @@ public enum CassandraRelevantProperties
     CONSISTENT_DIRECTORY_LISTINGS("cassandra.consistent_directory_listings"),
     CONSISTENT_RANGE_MOVEMENT("cassandra.consistent.rangemovement", "true"),
     CONSISTENT_SIMULTANEOUS_MOVES_ALLOW("cassandra.consistent.simultaneousmoves.allow"),
+    /** Run CQL requests asynchronously: the request thread returns at dispatch and the response is sent by whichever
+     * thread completes it. Needed by every switch that runs requests on event loops ({@link #CQL_INLINE_READS},
+     * {@link #ASYNC_COORDINATOR_READS}, {@link #CQL_QUORUM_INLINE_READS}, {@link #CQL_WRITE_RESPONSES_ON_LOOP},
+     * {@link #CQL_INLINE_WRITES}): startup refuses any of them without it. Read once at startup. */
+    CQL_ASYNC_REQUESTS("cassandra.tpc.async_requests", "false"),
     /** Run a routable prepared single-partition read to completion on the native-transport event loop that
      * decoded it — no hand-off to the request pool or read stage — so a read crosses no threads. Experimental:
      * the read path is synchronous and blocks the event loop for the read's duration, so only reads this node can
      * serve alone qualify (CL ONE/LOCAL_ONE, this node a full replica of the key; only the local replica is read).
-     * Read once at startup. */
+     * Needs {@link #CQL_ASYNC_REQUESTS}. Read once at startup. */
     CQL_INLINE_READS("cassandra.tpc.cql_inline_reads", "false"),
     /** Coordinate an eligible prepared single-partition write on the native-transport event loop that decoded it,
      * instead of the request pool: remote replicas are sent first, over the loop's own connections, then the local
@@ -219,7 +224,7 @@ public enum CassandraRelevantProperties
      * non-vector SAI. Anything else takes the request pool as before. Active only with
      * {@link #CQL_WRITE_RESPONSES_ON_LOOP}, {@link #CQL_INTERNODE_LOOP_CONNECTIONS} and
      * {@link #CQL_REPLICA_WRITES_ON_LOOP}; with {@link #CQL_INTERNODE_LOOP_REPLIES} the acknowledgements come back on
-     * the loop that sent the write. Read once at startup. */
+     * the loop that sent the write. Needs {@link #CQL_ASYNC_REQUESTS}. Read once at startup. */
     CQL_INLINE_WRITES("cassandra.tpc.cql_inline_writes", "false"),
     /** Give each native-transport event loop its own small-message connection to each peer, used for the reads and
      * read replies that loop sends, so sending one costs no hand-off to an internode loop. Other messages, and any
@@ -266,8 +271,8 @@ public enum CassandraRelevantProperties
     CQL_NATIVE_LOOP_STEERING("cassandra.tpc.native_loop_steering", "false"),
     /** Extend {@link #CQL_INLINE_READS} to single-partition QUORUM and LOCAL_QUORUM reads: replica replies are
      * delivered to the event loop that decoded the request, and the read finishes there. A digest mismatch moves the
-     * read repair to the request pool. Needs {@link #CQL_INLINE_READS} and {@link #ASYNC_COORDINATOR_READS}. Read
-     * once at startup. */
+     * read repair to the request pool. Needs {@link #CQL_INLINE_READS}, {@link #ASYNC_COORDINATOR_READS} and
+     * {@link #CQL_ASYNC_REQUESTS}. Read once at startup. */
     CQL_QUORUM_INLINE_READS("cassandra.tpc.quorum_inline_reads", "false"),
     /** Run a peer's single-partition read (READ_REQ) on a native-transport event loop chosen by its partition key,
      * instead of {@code Stage.READ}, so replica reads share the loops' threads instead of waking a pool. A read that
@@ -283,7 +288,7 @@ public enum CassandraRelevantProperties
     CQL_REPLICA_WRITES_ON_LOOP("cassandra.tpc.replica_writes_on_loop", "false"),
     /** Deliver replica acknowledgements of a client write to the native-transport event loop that decoded the request,
      * instead of the response stage, so the write completes and its response is flushed there. Counter writes, logged
-     * batches, hints and Paxos are unaffected. Read once at startup. */
+     * batches, hints and Paxos are unaffected. Needs {@link #CQL_ASYNC_REQUESTS}. Read once at startup. */
     CQL_WRITE_RESPONSES_ON_LOOP("cassandra.tpc.write_responses_on_loop", "false"),
     CRYPTO_PROVIDER_CLASS_NAME("cassandra.crypto_provider_class_name"),
     CURSOR_COMPACTION_ENABLED("cassandra.cursor_compaction_enabled", "true"),

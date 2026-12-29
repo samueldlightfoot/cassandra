@@ -2834,7 +2834,8 @@ public class StorageProxy implements StorageProxyMBean
              : dispatchReadWithRetryOnDifferentSystem(group, consistencyLevel, ReadCoordinator.DEFAULT, requestTime);
     }
 
-    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean();
+    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean()
+                                                           && CassandraRelevantProperties.CQL_ASYNC_REQUESTS.getBoolean();
 
     private static final DefaultNameFactory ASYNC_READ_METRICS = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
     /** Async reads with every response already in once sent, finished on the calling thread. */

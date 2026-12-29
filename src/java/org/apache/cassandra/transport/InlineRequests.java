@@ -63,6 +63,7 @@ import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
@@ -102,7 +103,7 @@ public final class InlineRequests
 
     /** Run a routable read to completion on the event loop that decoded it ({@link #isInlineRead}). Read once at
      *  startup. */
-    public static final boolean INLINE_READS = CQL_INLINE_READS.getBoolean();
+    public static final boolean INLINE_READS = CQL_INLINE_READS.getBoolean() && CQL_ASYNC_REQUESTS.getBoolean();
 
     /** {@link #INLINE_READS} at QUORUM and LOCAL_QUORUM, which needs the coordinator to wait without blocking. Read
      *  once at startup. */
@@ -116,7 +117,8 @@ public final class InlineRequests
     public static final boolean INLINE_WRITES = CQL_INLINE_WRITES.getBoolean()
                                                 && CQL_WRITE_RESPONSES_ON_LOOP.getBoolean()
                                                 && CQL_INTERNODE_LOOP_CONNECTIONS.getBoolean()
-                                                && CQL_REPLICA_WRITES_ON_LOOP.getBoolean();
+                                                && CQL_REPLICA_WRITES_ON_LOOP.getBoolean()
+                                                && CQL_ASYNC_REQUESTS.getBoolean();
 
     static
     {

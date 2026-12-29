@@ -45,6 +45,7 @@ import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.ScheduledFuture;
 import io.netty.util.internal.ThreadExecutorMap;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_LOOP_IDLE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,6 +60,7 @@ public class LoopIdleTest
     {
         CQL_LOOP_IDLE.reset();
         CQL_INLINE_READS.reset();
+        CQL_ASYNC_REQUESTS.reset();
     }
 
     @Test
@@ -85,6 +87,8 @@ public class LoopIdleTest
     {
         assertThat(LoopIdle.selectStrategyFactory()).as("inline reads off").isSameAs(DefaultSelectStrategyFactory.INSTANCE);
         CQL_INLINE_READS.setBoolean(true);
+        assertThat(LoopIdle.selectStrategyFactory()).as("inline reads inert without async requests").isSameAs(DefaultSelectStrategyFactory.INSTANCE);
+        CQL_ASYNC_REQUESTS.setBoolean(true);
         assertThat(LoopIdle.selectStrategyFactory().newSelectStrategy()).isInstanceOf(LoopIdle.Timed.class);
         CQL_LOOP_IDLE.setString("off");
         assertThat(LoopIdle.selectStrategyFactory()).isSameAs(DefaultSelectStrategyFactory.INSTANCE);

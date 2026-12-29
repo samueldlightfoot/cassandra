@@ -32,10 +32,14 @@ import com.datastax.driver.core.Session;
 import com.datastax.driver.core.SimpleStatement;
 import com.datastax.driver.core.Statement;
 
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import org.apache.cassandra.distributed.Cluster;
+import org.apache.cassandra.transport.Dispatcher;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
 import static org.apache.cassandra.distributed.api.Feature.NETWORK;
@@ -57,6 +61,19 @@ import static org.junit.Assert.assertTrue;
  */
 public class NonBlockingWriteDispatchTest extends TestBaseImpl
 {
+    @BeforeClass
+    public static void setUpClass()
+    {
+        // Read once at class-init inside each instance, so it must be set before the instances start
+        CQL_ASYNC_REQUESTS.setString("true");
+    }
+
+    @AfterClass
+    public static void tearDownClass()
+    {
+        CQL_ASYNC_REQUESTS.reset();
+    }
+
     @Test
     public void singleNodeCarriersConcurrencyAndTracing() throws Throwable
     {
@@ -64,6 +81,7 @@ public class NonBlockingWriteDispatchTest extends TestBaseImpl
                                              .withConfig(c -> c.with(GOSSIP, NETWORK, NATIVE_PROTOCOL))
                                              .start(), 1))
         {
+            assertTrue(cluster.get(1).callOnInstance(() -> Dispatcher.ASYNC_REQUESTS));
             cluster.schemaChange(withKeyspace("CREATE TABLE %s.tbl (k int PRIMARY KEY, v int)"));
 
             try (com.datastax.driver.core.Cluster driver = com.datastax.driver.core.Cluster.builder()

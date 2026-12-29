@@ -41,6 +41,7 @@ import org.apache.cassandra.service.StorageProxy;
 
 import jdk.jfr.consumer.RecordedEvent;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
@@ -68,6 +69,7 @@ public class LoopWriteResponseTest extends TestBaseImpl
     public static void setUpClass() throws Throwable
     {
         // Read once at class-init inside each instance, so it must be set before the instances start
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_WRITE_RESPONSES_ON_LOOP.setString("true");
 
         cluster = init(Cluster.build(3)
@@ -100,6 +102,7 @@ public class LoopWriteResponseTest extends TestBaseImpl
         }
         finally
         {
+            CQL_ASYNC_REQUESTS.reset();
             CQL_WRITE_RESPONSES_ON_LOOP.reset();
         }
     }

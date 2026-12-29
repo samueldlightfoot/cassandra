@@ -46,6 +46,7 @@ import org.apache.cassandra.transport.InlineRequests;
 import org.apache.cassandra.utils.FBUtilities;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
@@ -80,6 +81,7 @@ public abstract class InlineWriteTestBase extends TestBaseImpl
     {
         assumeTrue("writes on event loops need a direct I/O commit log (Linux)", FBUtilities.isLinux);
         // Read once at class-init inside each instance, so they must be set before the instances start
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_WRITES.setString("true");
         CQL_WRITE_RESPONSES_ON_LOOP.setString("true");
         CQL_REPLICA_WRITES_ON_LOOP.setString("true");
@@ -128,6 +130,7 @@ public abstract class InlineWriteTestBase extends TestBaseImpl
         }
         finally
         {
+            CQL_ASYNC_REQUESTS.reset();
             CQL_INLINE_WRITES.reset();
             CQL_WRITE_RESPONSES_ON_LOOP.reset();
             CQL_REPLICA_WRITES_ON_LOOP.reset();

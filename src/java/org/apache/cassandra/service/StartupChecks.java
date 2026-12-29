@@ -85,9 +85,14 @@ import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.JavaUtils;
 import org.apache.cassandra.utils.NativeLibrary;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.COM_SUN_MANAGEMENT_JMXREMOTE_PORT;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_QUORUM_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.config.CassandraRelevantProperties.IGNORE_KERNEL_BUG_1057843_CHECK;
 import static org.apache.cassandra.config.CassandraRelevantProperties.JAVA_VERSION;
 import static org.apache.cassandra.config.CassandraRelevantProperties.JAVA_VM_NAME;
@@ -141,6 +146,7 @@ public class StartupChecks
                                                                       checkLegacyAuthTables,
                                                                       checkKernelParamsForAsyncProfiler,
                                                                       checkCustomCompressionProviders,
+                                                                      checkAsyncRequests,
                                                                       checkEventLoopStorageAccess,
                                                                       new DataResurrectionCheck());
 
@@ -877,6 +883,37 @@ public class StartupChecks
      * Reads and writes that run on event loops must not touch memory-mapped files: a loop cannot tell whether a mapped
      * page is resident, and a fault blocks it, and every request queued behind it, until the disk answers.
      */
+    /**
+     * Refuses the switches that run requests on event loops without asynchronous requests: a request run
+     * synchronously on the loop that must deliver its own replies would wait until it times out.
+     */
+    public static final StartupCheck checkAsyncRequests = new StartupCheck()
+    {
+        @Override
+        public String name()
+        {
+            return "async_requests";
+        }
+
+        @Override
+        public void execute(StartupChecksConfiguration configuration) throws StartupException
+        {
+            if (configuration.isDisabled(name()) || CQL_ASYNC_REQUESTS.getBoolean())
+                return;
+
+            List<String> needing = new ArrayList<>();
+            for (CassandraRelevantProperties dependent : List.of(CQL_INLINE_READS, ASYNC_COORDINATOR_READS, CQL_QUORUM_INLINE_READS,
+                                                                 CQL_WRITE_RESPONSES_ON_LOOP, CQL_INLINE_WRITES))
+            {
+                if (dependent.getBoolean())
+                    needing.add(dependent.getKey());
+            }
+            if (!needing.isEmpty())
+                throw new StartupException(StartupException.ERR_WRONG_CONFIG,
+                                           String.format("%s need %s=true", needing, CQL_ASYNC_REQUESTS.getKey()));
+        }
+    };
+
     public static final StartupCheck checkEventLoopStorageAccess = new StartupCheck()
     {
         @Override

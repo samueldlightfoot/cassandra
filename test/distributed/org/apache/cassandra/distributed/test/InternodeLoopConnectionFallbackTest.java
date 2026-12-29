@@ -37,6 +37,7 @@ import org.apache.cassandra.net.ReplicaReadLoopRouter;
 import org.apache.cassandra.net.ResponseLoopRouter;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
@@ -66,6 +67,7 @@ public class InternodeLoopConnectionFallbackTest extends TestBaseImpl
     public static void setUpClass() throws Throwable
     {
         // Read once at class-init inside each instance, so each instance sees the values set before it starts
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_READS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         CQL_QUORUM_INLINE_READS.setString("true");
@@ -115,6 +117,7 @@ public class InternodeLoopConnectionFallbackTest extends TestBaseImpl
         }
         finally
         {
+            CQL_ASYNC_REQUESTS.reset();
             CQL_INLINE_READS.reset();
             ASYNC_COORDINATOR_READS.reset();
             CQL_QUORUM_INLINE_READS.reset();

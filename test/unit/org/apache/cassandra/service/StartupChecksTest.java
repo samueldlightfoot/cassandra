@@ -77,8 +77,13 @@ import org.apache.cassandra.utils.FBUtilities;
 import org.apache.cassandra.utils.SystemInfo;
 
 import static java.util.Collections.singletonList;
+import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_QUORUM_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.TEST_INVALID_LEGACY_SSTABLE_ROOT;
 import static org.apache.cassandra.io.util.FileUtils.createTempFile;
@@ -298,6 +303,35 @@ public class StartupChecksTest
         finally
         {
             DatabaseDescriptor.setMaxHintWindow(originalHintWindow);
+        }
+    }
+
+    @Test
+    public void asyncRequestsCheck()
+    {
+        startupChecks = startupChecks.withTest(StartupChecks.checkAsyncRequests);
+        verifySuccess(startupChecks);
+        try (WithProperties p = new WithProperties().set(CQL_ASYNC_REQUESTS, true))
+        {
+            verifySuccess(startupChecks);
+        }
+        for (CassandraRelevantProperties dependent : new CassandraRelevantProperties[]{ CQL_INLINE_READS, ASYNC_COORDINATOR_READS, CQL_QUORUM_INLINE_READS,
+                                                                                        CQL_WRITE_RESPONSES_ON_LOOP, CQL_INLINE_WRITES })
+        {
+            try (WithProperties p = new WithProperties().set(dependent, true))
+            {
+                verifyFailure(startupChecks, dependent.getKey());
+                verifyFailure(startupChecks, CQL_ASYNC_REQUESTS.getKey());
+                try (WithProperties async = new WithProperties().set(CQL_ASYNC_REQUESTS, true))
+                {
+                    verifySuccess(startupChecks);
+                }
+            }
+        }
+        // Replica-side switches run no client request on a loop
+        try (WithProperties p = new WithProperties().set(CQL_REPLICA_WRITES_ON_LOOP, true).set(SUSPENDABLE_READS, true))
+        {
+            verifySuccess(startupChecks);
         }
     }
 

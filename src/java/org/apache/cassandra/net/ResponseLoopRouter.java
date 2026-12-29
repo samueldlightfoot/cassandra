@@ -35,6 +35,7 @@ import org.apache.cassandra.utils.NoSpamLogger;
 
 import io.netty.util.concurrent.EventExecutor;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_WRITE_RESPONSES_ON_LOOP;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
@@ -61,7 +62,8 @@ public final class ResponseLoopRouter
     private static final Counter ownLoop = Metrics.counter(FACTORY.createMetricName("ResponsesOnOwnLoop"));
 
     /** See {@code CQL_WRITE_RESPONSES_ON_LOOP}. Read once at startup. */
-    public static final boolean WRITE_RESPONSES_ON_LOOP = CQL_WRITE_RESPONSES_ON_LOOP.getBoolean();
+    public static final boolean WRITE_RESPONSES_ON_LOOP = CQL_WRITE_RESPONSES_ON_LOOP.getBoolean()
+                                                          && CQL_ASYNC_REQUESTS.getBoolean();
 
     private static final boolean ENABLED = InlineRequests.QUORUM_INLINE_READS || WRITE_RESPONSES_ON_LOOP;
 

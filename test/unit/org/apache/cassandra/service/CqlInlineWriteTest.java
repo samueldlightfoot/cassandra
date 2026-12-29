@@ -73,6 +73,7 @@ import org.apache.cassandra.utils.FBUtilities;
 
 import io.netty.channel.nio.NioEventLoopGroup;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_WRITES;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INTERNODE_LOOP_CONNECTIONS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_REPLICA_WRITES_ON_LOOP;
@@ -94,6 +95,7 @@ public class CqlInlineWriteTest extends CQLTester
     public static void setUpClass()
     {
         // Read once at class-init, which server preparation triggers
+        CQL_ASYNC_REQUESTS.setBoolean(true);
         CQL_INLINE_WRITES.setBoolean(true);
         CQL_WRITE_RESPONSES_ON_LOOP.setBoolean(true);
         CQL_INTERNODE_LOOP_CONNECTIONS.setBoolean(true);
@@ -111,6 +113,7 @@ public class CqlInlineWriteTest extends CQLTester
     public static void resetProperties()
     {
         NativeLoops.unregister();
+        CQL_ASYNC_REQUESTS.reset();
         CQL_INLINE_WRITES.reset();
         CQL_WRITE_RESPONSES_ON_LOOP.reset();
         CQL_INTERNODE_LOOP_CONNECTIONS.reset();

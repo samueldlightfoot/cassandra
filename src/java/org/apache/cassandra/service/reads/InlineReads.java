@@ -34,6 +34,7 @@ import org.apache.cassandra.transport.InlineRequests;
 import io.netty.util.concurrent.FastThreadLocal;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.metrics.CassandraMetricsRegistry.Metrics;
 
@@ -74,7 +75,8 @@ public final class InlineReads
         // Without async coordinator reads, the event loop would wait synchronously for the redone read. The chunk
         // cache is not required: without it (the default) sstable reads give up, or read the page cache with NOWAIT.
         static final boolean ACTIVE = ReadWouldBlockException.ENABLED
-                                      && ASYNC_COORDINATOR_READS.getBoolean();
+                                      && ASYNC_COORDINATOR_READS.getBoolean()
+                                      && CQL_ASYNC_REQUESTS.getBoolean();
 
         static
         {

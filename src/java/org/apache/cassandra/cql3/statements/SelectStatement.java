@@ -386,7 +386,8 @@ public class SelectStatement implements CQLStatement.SingleKeyspaceCqlStatement,
         return new Execution(state, options).runAsync(requestTime);
     }
 
-    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean();
+    private static final boolean ASYNC_COORDINATOR_READS = CassandraRelevantProperties.ASYNC_COORDINATOR_READS.getBoolean()
+                                                           && CassandraRelevantProperties.CQL_ASYNC_REQUESTS.getBoolean();
 
     /** One execution's effective options, limits and query, shared by the blocking and async paths. */
     private final class Execution

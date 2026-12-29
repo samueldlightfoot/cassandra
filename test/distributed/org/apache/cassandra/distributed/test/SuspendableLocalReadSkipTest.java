@@ -34,6 +34,7 @@ import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.service.reads.InlineReads;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.SUSPENDABLE_READS;
 import static org.apache.cassandra.distributed.test.SuspendableLocalReadTest.CLUSTERINGS;
@@ -52,6 +53,7 @@ public class SuspendableLocalReadSkipTest extends TestBaseImpl
     @Before
     public void flags()
     {
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_READS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         SUSPENDABLE_READS.setString("true");
@@ -60,6 +62,7 @@ public class SuspendableLocalReadSkipTest extends TestBaseImpl
     @After
     public void resetFlags()
     {
+        CQL_ASYNC_REQUESTS.reset();
         CQL_INLINE_READS.reset();
         ASYNC_COORDINATOR_READS.reset();
         SUSPENDABLE_READS.reset();

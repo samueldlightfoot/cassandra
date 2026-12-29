@@ -60,6 +60,7 @@ import io.netty.channel.EventLoop;
 import io.netty.util.AttributeKey;
 
 import static org.apache.cassandra.concurrent.SharedExecutorPool.SHARED;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 
 public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Request>
 {
@@ -97,6 +98,9 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
                                                                           "Native-Transport-Auth-Requests");
 
     private static final ConcurrentMap<EventLoop, Flusher> flusherLookup = new ConcurrentHashMap<>();
+
+    /** See {@code CQL_ASYNC_REQUESTS}. Read once at startup. */
+    public static final boolean ASYNC_REQUESTS = CQL_ASYNC_REQUESTS.getBoolean();
 
     // Async requests dispatched but not yet flushed. The NT-worker task now ends at dispatch (the
     // write completes on another thread), so requestExecutor active/pending no longer reflects
@@ -713,9 +717,19 @@ public class Dispatcher implements CQLMessageHandler.MessageConsumer<Message.Req
      *
      * Dispatches asynchronously and flushes the response from the completion callback, so the calling
      * (Native-Transport) worker is freed at dispatch instead of parking on the write acknowledgement.
+     * Without {@link #ASYNC_REQUESTS}, executes the request synchronously and flushes its response here.
      */
     void processRequest(Channel channel, Message.Request request, FlushItemConverter forFlusher, Overload backpressure, RequestTime requestTime)
     {
+        if (!ASYNC_REQUESTS)
+        {
+            Message.Response response = processRequest(channel, request, backpressure, requestTime);
+            FlushItem<?> toFlush = forFlusher.toFlushItem(channel, request, response);
+            Message.logger.trace("Responding: {}, v={}", response, request.connection().getVersion());
+            flush(toFlush);
+            return;
+        }
+
         inFlightAsyncRequests.incrementAndGet();
         Future<Message.Response> future;
         try

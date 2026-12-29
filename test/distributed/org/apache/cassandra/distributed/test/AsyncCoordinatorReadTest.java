@@ -50,6 +50,7 @@ import org.apache.cassandra.service.StorageProxy;
 import org.apache.cassandra.transport.InlineRequests;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.READS_THRESHOLDS_COORDINATOR_DEFENSIVE_CHECKS_ENABLED;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
@@ -72,6 +73,7 @@ public class AsyncCoordinatorReadTest extends TestBaseImpl
     public static void setUpClass()
     {
         // Read once at class-init inside the instance, so it must be set before the instance starts.
+        CQL_ASYNC_REQUESTS.setString("true");
         ASYNC_COORDINATOR_READS.setString("true");
         // Fails a request whose coordinator warnings are touched on a thread that does not hold them
         READS_THRESHOLDS_COORDINATOR_DEFENSIVE_CHECKS_ENABLED.setBoolean(true);
@@ -80,6 +82,7 @@ public class AsyncCoordinatorReadTest extends TestBaseImpl
     @AfterClass
     public static void tearDownClass()
     {
+        CQL_ASYNC_REQUESTS.reset();
         ASYNC_COORDINATOR_READS.reset();
         READS_THRESHOLDS_COORDINATOR_DEFENSIVE_CHECKS_ENABLED.reset();
     }

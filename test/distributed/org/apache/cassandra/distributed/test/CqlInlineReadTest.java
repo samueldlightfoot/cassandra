@@ -39,6 +39,7 @@ import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.service.reads.InlineReads;
 import org.apache.cassandra.transport.InlineRequests;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
 import static org.apache.cassandra.distributed.api.Feature.NATIVE_PROTOCOL;
@@ -55,12 +56,14 @@ public class CqlInlineReadTest extends TestBaseImpl
     public static void setUpClass()
     {
         // Read once at class-init inside the instance, so it must be set before the instance starts.
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_READS.setString("true");
     }
 
     @AfterClass
     public static void tearDownClass()
     {
+        CQL_ASYNC_REQUESTS.reset();
         CQL_INLINE_READS.reset();
     }
 

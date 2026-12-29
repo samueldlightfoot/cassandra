@@ -36,6 +36,7 @@ import org.junit.Test;
 import org.apache.cassandra.distributed.Cluster;
 import org.apache.cassandra.transport.NativeLoopRequestLimit;
 
+import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_INLINE_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT;
 import static org.apache.cassandra.distributed.api.Feature.GOSSIP;
@@ -53,6 +54,7 @@ public class NativeLoopRequestLimitTest extends TestBaseImpl
     public static void setUpClass()
     {
         // Read once at class-init inside the instance, so they must be set before the instance starts.
+        CQL_ASYNC_REQUESTS.setString("true");
         CQL_INLINE_READS.setString("true");
         CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT.setString("2");
     }
@@ -60,6 +62,7 @@ public class NativeLoopRequestLimitTest extends TestBaseImpl
     @AfterClass
     public static void tearDownClass()
     {
+        CQL_ASYNC_REQUESTS.reset();
         CQL_INLINE_READS.reset();
         CQL_NATIVE_LOOP_MAX_REQUESTS_IN_FLIGHT.reset();
     }
