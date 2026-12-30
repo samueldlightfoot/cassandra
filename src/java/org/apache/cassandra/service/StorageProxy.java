@@ -1638,6 +1638,7 @@ public class StorageProxy implements StorageProxyMBean
         private boolean accordDeadlineArmed = false;
         // Taken on the request's thread: an attempt's outcome may complete on another
         private final Object writeWarnings = CoordinatorWriteWarnings.share();
+        private final ExecutorLocals locals = ExecutorLocals.current();
 
         private RetryingMutationDispatch(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
         {
@@ -1734,6 +1735,29 @@ public class StorageProxy implements StorageProxyMBean
             }
         }
 
+        /**
+         * Runs another attempt here, or on the request pool if this is an event loop: a retry can coordinate through
+         * Accord, or write to transient replicas and wait, which the inline gate checked only for the first attempt.
+         */
+        private void retry(PreserveTimestamp preserveTimestamps)
+        {
+            if (NativeLoops.currentIndex() < 0)
+            {
+                attempt(preserveTimestamps);
+                return;
+            }
+            // Completion now happens off this thread, so the caller must find the durable promise
+            ensureResult();
+            try
+            {
+                Dispatcher.requestExecutor().execute(locals, () -> attempt(preserveTimestamps));
+            }
+            catch (Throwable t)
+            {
+                finish(t);
+            }
+        }
+
         // Normal arm resolves before the Accord arm is inspected, preserving the sync ordering
         // (mutate(normal) then accordResult.awaitAndGet()); a normal-arm retry abandons the pending Accord
         // result exactly as the sync loop's `continue` does.
@@ -1749,7 +1773,7 @@ public class StorageProxy implements StorageProxyMBean
                     writeMetricsForLevel(consistencyLevel).retryDifferentSystem.mark();
                     logger.debug("Retrying mutations on different system because some mutations were misrouted according to Cassandra");
                     Tracing.trace("Got {} from normal mutations, will retry", normalFailure);
-                    attempt(preserveTimestamps);
+                    retry(preserveTimestamps);
                     return;
                 }
                 if (normalFailure instanceof CoordinatorBehindException)
@@ -1759,7 +1783,7 @@ public class StorageProxy implements StorageProxyMBean
                     mutations.forEach(IMutation::clearCachedSerializationsForRetry);
                     logger.debug("Retrying mutations now that coordinator has caught up to cluster metadata");
                     Tracing.trace("Got {} from normal mutations, will retry", normalFailure);
-                    attempt(preserveTimestamps);
+                    retry(preserveTimestamps);
                     return;
                 }
 
@@ -1794,7 +1818,7 @@ public class StorageProxy implements StorageProxyMBean
                 {
                     Tracing.trace("Accord returned retry new protocol");
                     logger.debug("Retrying mutations on different system because some mutations were misrouted according to Accord");
-                    attempt(preserveTimestamps);
+                    retry(preserveTimestamps);
                     return;
                 }
                 else
