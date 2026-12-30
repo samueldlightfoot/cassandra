@@ -94,6 +94,7 @@ import org.apache.cassandra.service.pager.QueryPager;
 import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tracing.Tracing;
 import org.apache.cassandra.transport.Dispatcher;
+import org.apache.cassandra.transport.NativeLoops;
 import org.apache.cassandra.transport.ProtocolVersion;
 import org.apache.cassandra.transport.messages.ResultMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
@@ -160,13 +161,24 @@ public class QueryProcessor implements QueryHandler
                     DatabaseDescriptor.getPreparedStatementsCacheSizeMiB());
     }
 
-    private static void evictPreparedStatement(MD5Digest key, RemovalCause cause)
+    @VisibleForTesting
+    static void evictPreparedStatement(MD5Digest key, RemovalCause cause)
     {
         if (cause.wasEvicted())
         {
             metrics.preparedStatementsEvicted.inc();
             lastMinuteEvictionsCount.incrementAndGet();
-            SystemKeyspace.removePreparedStatement(key);
+            // A lookup on an event loop can run the cache's eviction there, and a loop must not write a table.
+            // Timestamped now, so a re-prepare's later row survives the delete.
+            if (NativeLoops.currentIndex() >= 0)
+            {
+                long timestamp = ClientState.getTimestamp();
+                ScheduledExecutors.optionalTasks.execute(() -> SystemKeyspace.removePreparedStatement(key, timestamp));
+            }
+            else
+            {
+                SystemKeyspace.removePreparedStatement(key);
+            }
         }
     }
 
