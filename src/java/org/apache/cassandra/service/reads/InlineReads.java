@@ -49,7 +49,7 @@ public final class InlineReads
     private static final DefaultNameFactory FACTORY = new DefaultNameFactory(ClientMetrics.TYPE_NAME);
 
     /** Local reads run inline on the event loop running an inline read. */
-    private static final Counter ownerInline = Metrics.counter(FACTORY.createMetricName("ShardLocalReadOwnerInline"));
+    private static final Counter ownerInline = Metrics.counter(FACTORY.createMetricName("CqlInlineLocalReads"));
 
     /** Inline reads whose plan could not be narrowed to the local replica, so the event loop may wait on the
      *  network. The read predicate makes this impossible; it must stay 0. */

@@ -208,7 +208,8 @@ public enum CassandraRelevantProperties
     /** Run CQL requests asynchronously: the request thread returns at dispatch and the response is sent by whichever
      * thread completes it. Needed by every switch that runs requests on event loops ({@link #CQL_INLINE_READS},
      * {@link #ASYNC_COORDINATOR_READS}, {@link #CQL_QUORUM_INLINE_READS}, {@link #CQL_WRITE_RESPONSES_ON_LOOP},
-     * {@link #CQL_INLINE_WRITES}): startup refuses any of them without it. Read once at startup. */
+     * {@link #CQL_INLINE_WRITES}): startup refuses any of them without it. Also, JVM-wide, a callback or map added to
+     * an already-completed future runs directly, without a listener node. Read once at startup. */
     CQL_ASYNC_REQUESTS("cassandra.tpc.async_requests", "false"),
     /** Run a routable prepared single-partition read to completion on the native-transport event loop that
      * decoded it — no hand-off to the request pool or read stage — so a read crosses no threads. Experimental:
@@ -696,10 +697,10 @@ public enum CassandraRelevantProperties
     SUN_STDERR_ENCODING("sun.stderr.encoding"),
     SUN_STDOUT_ENCODING("sun.stdout.encoding"),
     SUPERUSER_SETUP_DELAY_MS("cassandra.superuser_setup_delay_ms", "10000"),
-    /** Let a read running inline on a netty event loop give up instead of blocking on storage: a chunk not already
-     * in the chunk cache (or any mmapped or uncached read) aborts the local read, which is redone on
-     * {@code Stage.READ}. Takes effect only with cql_inline_reads, async_coordinator_reads and the chunk cache on.
-     * Experimental. Read once at startup. */
+    /** Let a local read on a netty event loop give up instead of blocking on storage: a read neither in the chunk
+     * cache nor, read with RWF_NOWAIT, in the page cache aborts the local read, which is redone on {@code Stage.READ}.
+     * For inline reads it needs {@link #ASYNC_COORDINATOR_READS} and {@link #CQL_ASYNC_REQUESTS};
+     * {@link #CQL_REPLICA_READS_ON_LOOP} needs only this. Experimental. Read once at startup. */
     SUSPENDABLE_READS("cassandra.tpc.suspendable_reads", "false"),
     /** With suspendable reads, a table whose recent inline reads complete less often than this stops attempting
      * them (sampling a few) and sends its local reads straight to {@code Stage.READ}. 0 always attempts. */
