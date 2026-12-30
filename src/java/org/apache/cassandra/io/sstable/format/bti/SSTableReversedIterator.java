@@ -266,7 +266,12 @@ class SSTableReversedIterator extends AbstractSSTableIterator<TrieIndexEntry>
             currentSlice = slice;
             ClusteringComparator comparator = metadata.comparator;
             if (indexReader != null)
-                indexReader.close();
+            {
+                // Cleared first: if opening the next reader throws, close() must not close this one again
+                RowIndexReverseIterator previous = indexReader;
+                indexReader = null;
+                previous.close();
+            }
             indexReader = new RowIndexReverseIterator(ifile,
                                                       indexEntry,
                                                       comparator.asByteComparable(slice.end()),
