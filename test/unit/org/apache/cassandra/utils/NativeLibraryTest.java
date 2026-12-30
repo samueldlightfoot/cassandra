@@ -18,6 +18,8 @@
  */
 package org.apache.cassandra.utils;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -40,5 +42,14 @@ public class NativeLibraryTest
     {
         long pid = NativeLibrary.getProcessID();
         Assert.assertTrue(pid > 0);
+    }
+
+    @Test
+    public void mainLinuxRegistrationExcludesPreadv2()
+    {
+        for (Method m : NativeLibraryLinux.class.getDeclaredMethods())
+            if (Modifier.isNative(m.getModifiers()))
+                Assert.assertNotEquals("preadv2 (glibc 2.26) would fail the whole registration on older glibc",
+                                       "preadv2", m.getName());
     }
 }

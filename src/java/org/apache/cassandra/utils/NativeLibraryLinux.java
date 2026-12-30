@@ -81,8 +81,25 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
     private static native long getpid() throws LastErrorException;
     private static native int sched_setaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
     private static native int sched_getaffinity(int pid, long cpusetsize, long[] mask) throws LastErrorException;
-    // iov: struct iovec pairs { void *iov_base; size_t iov_len }, both 64-bit here
-    private static native long preadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws LastErrorException;
+
+    // Registered apart from the rest: JNA binds a class's natives all-or-nothing, and preadv2 needs glibc 2.26.
+    private static final class Preadv2
+    {
+        static
+        {
+            try
+            {
+                Native.register(com.sun.jna.NativeLibrary.getInstance("c", Collections.emptyMap()));
+            }
+            catch (NoClassDefFoundError | UnsatisfiedLinkError | NoSuchMethodError e)
+            {
+                logger.warn("preadv2 unavailable; reads that miss the chunk cache will give up", e);
+            }
+        }
+
+        // iov: struct iovec pairs { void *iov_base; size_t iov_len }, both 64-bit here
+        private static native long preadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws LastErrorException;
+    }
 
     public int callMlockall(int flags) throws UnsatisfiedLinkError, RuntimeException
     {
@@ -141,7 +158,7 @@ public class NativeLibraryLinux implements NativeLibraryWrapper
 
     public long callPreadv2(int fd, long[] iov, int iovcnt, long offset, int flags) throws UnsatisfiedLinkError, RuntimeException
     {
-        return preadv2(fd, iov, iovcnt, offset, flags);
+        return Preadv2.preadv2(fd, iov, iovcnt, offset, flags);
     }
 
     public boolean isAvailable()
