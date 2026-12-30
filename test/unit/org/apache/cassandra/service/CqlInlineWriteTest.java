@@ -167,6 +167,9 @@ public class CqlInlineWriteTest extends CQLTester
         assertFalse("LWT", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, ?) IF NOT EXISTS"), ConsistencyLevel.QUORUM));
         assertFalse("read before write", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET l[0] = ? WHERE k = ?"), ConsistencyLevel.QUORUM));
         assertFalse("several partitions", InlineRequests.mayWriteOnLoop(statement("UPDATE %s SET v = ? WHERE k IN (?, ?)"), ConsistencyLevel.QUORUM));
+        assertTrue("a native function", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, abs(?))"), ConsistencyLevel.QUORUM));
+        String udf = createFunction(KEYSPACE, "int", "CREATE FUNCTION %s (a int) CALLED ON NULL INPUT RETURNS int LANGUAGE java AS 'return a;'");
+        assertFalse("a user-defined function", InlineRequests.mayWriteOnLoop(statement("INSERT INTO %s (k, v) VALUES (?, " + udf + "(?))"), ConsistencyLevel.QUORUM));
 
         DatabaseDescriptor.setPartitionDenylistEnabled(true);
         DatabaseDescriptor.setDenylistWritesEnabled(true);

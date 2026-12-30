@@ -235,12 +235,13 @@ public class QuorumInlineReadTest extends TestBaseImpl
         for (int i = 0; i < 20; i++)
         {
             assertEquals(1L, session.execute(count.bind(i).setConsistencyLevel(ConsistencyLevel.QUORUM)).one().getLong(0));
+            assertEquals(1L, session.execute(count.bind(i).setConsistencyLevel(ConsistencyLevel.ONE)).one().getLong(0));
             assertEquals(i * 100, session.execute(in.bind(Arrays.asList(i)).setConsistencyLevel(ConsistencyLevel.QUORUM)).one().getInt(0));
             assertEquals(i * 100, session.execute(one.bind(i).setConsistencyLevel(ConsistencyLevel.ONE)).one().getInt(0));
         }
         Counts after = Counts.read();
         assertEquals("aggregates and IN must not run inline at QUORUM", 0, after.quorumInline - before.quorumInline);
-        assertEquals("CL ONE reads still run inline", 20, after.inline - before.inline);
+        assertEquals("only the plain CL ONE reads run inline, not the aggregate", 20, after.inline - before.inline);
     }
 
     /** Node 1's per-request counters, read together. */

@@ -228,13 +228,14 @@ public final class InlineRequests
     /**
      * True if {@code stmt} at {@code cl} never waits when coordinated on an event loop, against the live schema. LWTs
      * run Paxos, counters a locked read-modify-write, and list operations by index a read; IN on the key writes
-     * several partitions; a denylist miss reads synchronously; transient replicas may wait to write more replicas.
+     * several partitions; a denylist miss reads synchronously; transient replicas may wait to write more replicas;
+     * a user-defined function may wait on its own executor.
      */
     @VisibleForTesting
     public static boolean mayWriteOnLoop(ModificationStatement stmt, ConsistencyLevel cl)
     {
         if (!isInlineWriteLevel(cl) || stmt.hasConditions() || stmt.isCounter() || stmt.requiresRead() || stmt.isVirtual()
-            || stmt.getRestrictions().keyIsInRelation() || writeDenylistActive())
+            || stmt.getRestrictions().keyIsInRelation() || writeDenylistActive() || !allNative(stmt.getFunctions()))
             return false;
 
         TableMetadata metadata = stmt.metadata();
@@ -369,7 +370,7 @@ public final class InlineRequests
         if (quorum)
         {
             // Transient replicas can make the read wait for more replicas synchronously
-            if (!plan.quorumInline || plan.keyspace.getReplicationStrategy().hasTransientReplicas())
+            if (plan.keyspace.getReplicationStrategy().hasTransientReplicas())
                 return null;
         }
         else if (cl != ConsistencyLevel.ONE && cl != ConsistencyLevel.LOCAL_ONE)
@@ -428,18 +429,17 @@ public final class InlineRequests
         if (keyspace == null)
             return Plan.NOT_ROUTABLE;
 
-        return new Plan(pkIndexes[0], metadata, keyspace, isQuorumInline(stmt));
+        // An aggregate reads every page synchronously
+        if (stmt.hasAggregation() || !allNative(stmt.getFunctions()))
+            return Plan.NOT_ROUTABLE;
+
+        return new Plan(pkIndexes[0], metadata, keyspace);
     }
 
-    /**
-     * Whether a QUORUM read of {@code stmt} can wait without blocking. A paged aggregate reads every page
-     * synchronously, and a non-native function can wait on its own executor; either would park the event loop.
-     */
-    private static boolean isQuorumInline(SelectStatement stmt)
+    /** A user-defined function may wait on its own executor, which would park the event loop. */
+    private static boolean allNative(Iterable<Function> functions)
     {
-        if (stmt.hasAggregation())
-            return false;
-        for (Function function : stmt.getFunctions())
+        for (Function function : functions)
         {
             if (!function.isNative())
                 return false;
@@ -463,7 +463,6 @@ public final class InlineRequests
         final int pkIndex;                // bind index of the single-column partition key (valid iff routable)
         final TableMetadata metadata;     // the statement's frozen snapshot
         final Keyspace keyspace;          // resolved once; its live strategy is re-read per request
-        final boolean quorumInline;       // reads only: may run inline at QUORUM (see isQuorumInline)
 
         private Plan()
         {
@@ -471,16 +470,14 @@ public final class InlineRequests
             this.pkIndex = -1;
             this.metadata = null;
             this.keyspace = null;
-            this.quorumInline = false;
         }
 
-        Plan(int pkIndex, TableMetadata metadata, Keyspace keyspace, boolean quorumInline)
+        Plan(int pkIndex, TableMetadata metadata, Keyspace keyspace)
         {
             this.routable = true;
             this.pkIndex = pkIndex;
             this.metadata = metadata;
             this.keyspace = keyspace;
-            this.quorumInline = quorumInline;
         }
     }
 }
