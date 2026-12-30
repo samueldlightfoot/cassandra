@@ -193,6 +193,7 @@ import org.apache.cassandra.service.reads.ReadCoordinator;
 import org.apache.cassandra.service.reads.range.RangeCommands;
 import org.apache.cassandra.service.reads.repair.ReadRepair;
 import org.apache.cassandra.service.reads.thresholds.CoordinatorWarnings;
+import org.apache.cassandra.service.writes.thresholds.CoordinatorWriteWarnings;
 import org.apache.cassandra.tcm.ClusterMetadata;
 import org.apache.cassandra.tcm.membership.NodeState;
 import org.apache.cassandra.tcm.ownership.VersionedEndpoints;
@@ -1092,9 +1093,9 @@ public class StorageProxy implements StorageProxyMBean
      * returned future does NOT self-complete on write timeout — a scheduled timer is added when this path
      * is wired to the coordinator — so only a caller that enforces its own timeout may await it directly.
      */
-    public static Future<Void> mutateAsync(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    public static Future<Void> mutateAsync(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime, @Nullable Object writeWarnings)
     {
-        Future<Void> outcome = dispatchMutations(mutations, consistencyLevel, requestTime);
+        Future<Void> outcome = dispatchMutations(mutations, consistencyLevel, requestTime, writeWarnings);
         // Registered before the caller's listener (listeners run in order), so a client never sees a
         // write that the metrics have not yet counted.
         if (outcome.isDone())
@@ -1130,7 +1131,7 @@ public class StorageProxy implements StorageProxyMBean
         updateCoordinatorWriteLatencyTableMetric(mutations, latency);
     }
 
-    private static Future<Void> dispatchMutations(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
+    private static Future<Void> dispatchMutations(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime, @Nullable Object writeWarnings)
     {
         Tracing.trace("Determining replicas for mutation");
         final String localDataCenter = DatabaseDescriptor.getLocator().local().datacenter;
@@ -1167,7 +1168,7 @@ public class StorageProxy implements StorageProxyMBean
         // sequencer: the index-order await below reduces to this one handler's outcome. Returning it directly
         // saves the seed+andThenAsync future/listener/lambda per write. (Length 0 falls through to the seed.)
         if (responseHandlers.length == 1)
-            return responseHandlers[0].outcome();
+            return responseHandlers[0].outcome(writeWarnings);
 
         // Await each handler's outcome in index order, mirroring mutate()'s sequential
         // responseHandler.get() loop: the first (index-order) failure short-circuits and fails the
@@ -1176,7 +1177,7 @@ public class StorageProxy implements StorageProxyMBean
         // write onto one JVM-wide executor.
         Future<Void> chain = ImmediateFuture.success(null);
         for (AbstractWriteResponseHandler<IMutation> responseHandler : responseHandlers)
-            chain = chain.andThenAsync(ignored -> responseHandler.outcome());
+            chain = chain.andThenAsync(ignored -> responseHandler.outcome(writeWarnings));
         return chain;
     }
 
@@ -1477,9 +1478,11 @@ public class StorageProxy implements StorageProxyMBean
     private static Future<Void> mutateOffLoop(Supplier<Future<Void>> write)
     {
         AsyncPromise<Void> result = new AsyncPromise<>();
+        Object writeWarnings = CoordinatorWriteWarnings.share();
         try
         {
             Dispatcher.requestExecutor().execute(ExecutorLocals.current(), () -> {
+                CoordinatorWriteWarnings.restore(writeWarnings);
                 try
                 {
                     write.get().addCallback(ignored -> result.trySuccess(null), result::tryFailure);
@@ -1487,6 +1490,10 @@ public class StorageProxy implements StorageProxyMBean
                 catch (Throwable t)
                 {
                     result.tryFailure(t);
+                }
+                finally
+                {
+                    CoordinatorWriteWarnings.captureAndClear();
                 }
             });
         }
@@ -1629,6 +1636,8 @@ public class StorageProxy implements StorageProxyMBean
         // write forever (sync awaitAndGet() self-times-out at Accord's deadline; addCallback does not).
         // Retries run one-at-a-time via completion callbacks, so a plain field is safe.
         private boolean accordDeadlineArmed = false;
+        // Taken on the request's thread: an attempt's outcome may complete on another
+        private final Object writeWarnings = CoordinatorWriteWarnings.share();
 
         private RetryingMutationDispatch(List<? extends IMutation> mutations, ConsistencyLevel consistencyLevel, Dispatcher.RequestTime requestTime)
         {
@@ -1689,7 +1698,7 @@ public class StorageProxy implements StorageProxyMBean
                 Future<Void> normalFuture;
                 try
                 {
-                    normalFuture = normalMutations != null ? mutateAsync(normalMutations, consistencyLevel, requestTime)
+                    normalFuture = normalMutations != null ? mutateAsync(normalMutations, consistencyLevel, requestTime, writeWarnings)
                                                            : ImmediateFuture.success(null);
                 }
                 catch (Throwable t)

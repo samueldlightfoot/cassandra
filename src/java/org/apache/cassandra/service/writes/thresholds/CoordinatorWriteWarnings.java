@@ -92,6 +92,17 @@ public class CoordinatorWriteWarnings
     }
 
     /**
+     * As {@link #update(IMutation, WriteWarningsSnapshot)}, into warnings {@link #share}d by the request's thread, for
+     * a write whose outcome completes on another thread. Only one thread may update them at a time.
+     */
+    public static void update(@Nullable Object shared, IMutation mutation, WriteWarningsSnapshot snapshot)
+    {
+        if (snapshot.isEmpty() || shared == null || shared == INIT || shared == EMPTY)
+            return;
+        ((Warnings) shared).merge(mutation.key(), snapshot);
+    }
+
+    /**
      * Process accumulated warnings: send to client and update metrics.
      * Must be called at the end of a client request.
      */
@@ -105,6 +116,13 @@ public class CoordinatorWriteWarnings
     public static Object captureAndClear()
     {
         return STATE.captureAndClear();
+    }
+
+    /** This thread's warnings, made mutable now so its later {@link #captureAndClear} takes the same instance; null if
+     *  not initialised. */
+    public static Object share()
+    {
+        return STATE.share();
     }
 
     /** Re-establish warnings captured by {@link #captureAndClear} on the current thread, before {@link #done}. */

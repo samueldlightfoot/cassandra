@@ -173,16 +173,20 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
      * deadline, failing the future with the same {@link WriteTimeoutException} {@code get()} would
      * throw — {@code writeResult} itself is left untouched (never fails, no self-timeout), so the
      * speculative-retry await and ideal-CL bookkeeping keyed off it are unaffected.
+     *
+     * @param writeWarnings the request's {@link CoordinatorWriteWarnings#share shared} warnings, which a success
+     *                      updates as {@code get()} updates the thread's; null to drop them
      */
-    public Future<Void> outcome()
+    public Future<Void> outcome(@Nullable Object writeWarnings)
     {
         // Fast path for the common inline-apply case: writeResult is already terminal, so decide the verdict
-        // now and skip the per-write promise, deadline timer, and listener. computeVerdict is side-effect free.
+        // now and skip the per-write promise, deadline timer, and listener.
         if (writeResult.isDone())
         {
             try
             {
                 computeVerdict();
+                recordWarnings(writeWarnings);
                 return ImmediateFuture.success(null);
             }
             catch (Throwable t)
@@ -211,6 +215,7 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
             try
             {
                 computeVerdict();
+                recordWarnings(writeWarnings);
                 outcome.trySuccess(null);
             }
             catch (Throwable t)
@@ -237,6 +242,17 @@ public abstract class AbstractWriteResponseHandler<T> implements RequestCallback
                     CoordinatorWriteWarnings.update(hintOnFailure.get(), snapshot);
             }
         }
+    }
+
+    /** As {@link #checkOutcome}'s success side, into warnings shared by the request's thread. */
+    private void recordWarnings(@Nullable Object writeWarnings)
+    {
+        if (writeWarnings == null || warningContext == null || hintOnFailure == null
+            || !replicaPlan.stillAppliesTo(ClusterMetadata.current()))
+            return;
+        WriteWarningsSnapshot snapshot = warningContext.snapshot();
+        if (!snapshot.isEmpty())
+            CoordinatorWriteWarnings.update(writeWarnings, hintOnFailure.get(), snapshot);
     }
 
     // The typed verdict for a terminal write: throws WriteTimeout/WriteFailure/RetryOnDifferentSystem/
