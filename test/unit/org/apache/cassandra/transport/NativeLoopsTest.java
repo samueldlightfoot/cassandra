@@ -19,11 +19,13 @@
 package org.apache.cassandra.transport;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
 import org.junit.Test;
 
 import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.util.concurrent.DefaultThreadFactory;
 import io.netty.util.concurrent.EventExecutor;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_NATIVE_LOOPS;
@@ -79,6 +81,31 @@ public class NativeLoopsTest
 
             NativeLoops.unregister();
             assertEquals("unregistered loops are no longer loops", -1, (int) loops[0].submit(NativeLoops::currentIndex).get());
+        }
+        finally
+        {
+            NativeLoops.unregister();
+            group.shutdownGracefully(0, 1, TimeUnit.SECONDS).syncUninterruptibly();
+        }
+    }
+
+    @Test
+    public void registerStartsNoThreads()
+    {
+        AtomicInteger started = new AtomicInteger();
+        NioEventLoopGroup group = new NioEventLoopGroup(3, new DefaultThreadFactory("registerStartsNoThreads")
+        {
+            @Override
+            protected Thread newThread(Runnable r, String name)
+            {
+                started.incrementAndGet();
+                return super.newThread(r, name);
+            }
+        });
+        try
+        {
+            NativeLoops.register(group);
+            assertEquals("loop threads should start with their first channel, as without registration", 0, started.get());
         }
         finally
         {

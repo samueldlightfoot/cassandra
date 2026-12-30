@@ -52,15 +52,21 @@ public final class NativeLoops
     /** The running loops, for work routed to them from elsewhere; null when the native transport is not running. */
     private static volatile EventExecutor[] loops;
 
-    /** On a loop thread, that loop's index in {@link #loops}; -1 on every other thread. */
-    private static final FastThreadLocal<Integer> index = new FastThreadLocal<Integer>()
+    /** This thread's index in {@link #loops}, found on first use for each published array; -1 if not a loop. */
+    private static final FastThreadLocal<Slot> index = new FastThreadLocal<Slot>()
     {
         @Override
-        protected Integer initialValue()
+        protected Slot initialValue()
         {
-            return -1;
+            return new Slot();
         }
     };
+
+    private static final class Slot
+    {
+        EventExecutor[] of;
+        int index = -1;
+    }
 
     private NativeLoops() {}
 
@@ -69,14 +75,8 @@ public final class NativeLoops
     {
         List<EventExecutor> all = new ArrayList<>();
         group.forEach(all::add);
-        EventExecutor[] published = all.toArray(new EventExecutor[0]);
-        loops = published;
-        // Until its task runs a loop reports -1, which callers treat as "not on a loop"
-        for (int i = 0; i < published.length; i++)
-        {
-            int loop = i;
-            published[i].execute(() -> index.set(loop));
-        }
+        // Submitting nothing here keeps Netty's lazy thread start: a loop's thread starts with its first channel
+        loops = all.toArray(new EventExecutor[0]);
     }
 
     public static void unregister()
@@ -93,7 +93,19 @@ public final class NativeLoops
     /** @return the index in {@link #loops()} of the loop running this thread, or -1 if this is not a registered loop */
     public static int currentIndex()
     {
-        return loops == null ? -1 : index.get();
+        EventExecutor[] published = loops;
+        if (published == null)
+            return -1;
+        Slot slot = index.get();
+        if (slot.of != published)
+        {
+            slot.of = published;
+            slot.index = -1;
+            for (int i = 0; i < published.length; i++)
+                if (published[i].inEventLoop())
+                    slot.index = i;
+        }
+        return slot.index;
     }
 
     /** @return how many loops to create; 0 means Netty's default */
