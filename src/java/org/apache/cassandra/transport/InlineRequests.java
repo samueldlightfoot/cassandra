@@ -31,6 +31,7 @@ import com.google.common.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.concurrent.ImmediateExecutor;
 import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
 import org.apache.cassandra.cql3.QueryHandler;
@@ -144,7 +145,9 @@ public final class InlineRequests
     // statement. Weak keys: the entry is collected once the statement is GC'd after the
     // prepared-statement cache evicts it, and any table schema change re-prepares to a NEW statement object,
     // so a stale metadata snapshot can never be served. The value never references the statement key.
-    private static final Cache<SelectStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().build();
+    // Maintenance on the calling thread: the default, the common pool, would start its workers from a pinned loop,
+    // and they would keep its CPU.
+    private static final Cache<SelectStatement, Plan> PLANS = Caffeine.newBuilder().weakKeys().executor(ImmediateExecutor.INSTANCE).build();
 
     private InlineRequests() {}
 
