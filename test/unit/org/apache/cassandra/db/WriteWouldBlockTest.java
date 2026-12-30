@@ -45,7 +45,9 @@ import org.apache.cassandra.db.commitlog.CommitLogPosition;
 import org.apache.cassandra.db.memtable.AbstractAllocatorMemtable;
 import org.apache.cassandra.db.memtable.TrieMemtable;
 import org.apache.cassandra.db.partitions.PartitionUpdate;
+import org.apache.cassandra.exceptions.WriteTimeoutException;
 import org.apache.cassandra.net.Message;
+import org.apache.cassandra.net.MessageFlag;
 import org.apache.cassandra.net.MessagingService;
 import org.apache.cassandra.net.Verb;
 import org.apache.cassandra.utils.concurrent.Future;
@@ -79,6 +81,7 @@ public class WriteWouldBlockTest extends CQLTester
     }
 
     private final AtomicInteger acks = new AtomicInteger();
+    private final AtomicInteger failures = new AtomicInteger();
     private ColumnFamilyStore cfs;
 
     @Before
@@ -87,9 +90,12 @@ public class WriteWouldBlockTest extends CQLTester
         createTable("CREATE TABLE %s (k int PRIMARY KEY, v blob) WITH memtable = 'trie'");
         cfs = getCurrentColumnFamilyStore();
         acks.set(0);
+        failures.set(0);
         MessagingService.instance().outboundSink.add((message, to, type) -> {
             if (message.verb() == Verb.MUTATION_RSP)
                 acks.incrementAndGet();
+            if (message.verb() == Verb.FAILURE_RSP)
+                failures.incrementAndGet();
             return false;
         });
     }
@@ -252,6 +258,17 @@ public class WriteWouldBlockTest extends CQLTester
         assertEquals(applied + 1, applied());
         assertEquals("acknowledged once", 1, acks.get());
         assertRows(execute("SELECT k FROM %s WHERE k = 5"), row(5));
+    }
+
+    @Test
+    public void aContinuationThatThrowsAnswersTheCoordinator()
+    {
+        Message<Mutation> message = Message.outWithFlag(Verb.MUTATION_REQ, mutation(6, 16), MessageFlag.CALL_BACK_ON_FAILURE);
+        MutationVerbHandler.instance.failed(message, new IllegalStateException("memtable space exhausted"));
+        assertEquals("the coordinator is told at once, not left to time out", 1, failures.get());
+
+        MutationVerbHandler.instance.failed(message, new WriteTimeoutException(WriteType.SIMPLE, ConsistencyLevel.ONE, 0, 1));
+        assertEquals("a write timeout is not answered, as on the stage", 1, failures.get());
     }
 
     /**

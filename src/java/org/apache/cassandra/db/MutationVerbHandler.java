@@ -19,6 +19,8 @@ package org.apache.cassandra.db;
 
 import java.util.Map;
 
+import com.google.common.annotations.VisibleForTesting;
+
 import org.apache.cassandra.exceptions.RetryOnDifferentSystemException;
 import org.apache.cassandra.exceptions.WriteTimeoutException;
 import org.apache.cassandra.locator.InetAddressAndPort;
@@ -48,6 +50,18 @@ public class MutationVerbHandler extends AbstractMutationVerbHandler<Mutation>
     private void failed()
     {
         Tracing.trace("Payload application resulted in WriteTimeout, not replying");
+    }
+
+    /** A continued apply fails its future with whatever it threw, which the stage would have answered. */
+    @VisibleForTesting
+    void failed(Message<Mutation> message, Throwable t)
+    {
+        if (t instanceof WriteTimeoutException)
+            failed();
+        else if (t instanceof RetryOnDifferentSystemException)
+            respondRetryOnDifferentSystem(message);
+        else
+            MessagingService.instance().inboundSink.fail(message.header, t);
     }
 
     public void doVerb(Message<Mutation> message)
@@ -82,7 +96,7 @@ public class MutationVerbHandler extends AbstractMutationVerbHandler<Mutation>
     {
         Map<ParamType, Object> params = MessageParams.capture();
         Mutation mutation = message.payload;
-        Runnable apply = () -> mutation.applyFuture().addCallback(o -> respond(message, respondToAddress, params), wto -> failed());
+        Runnable apply = () -> mutation.applyFuture().addCallback(o -> respond(message, respondToAddress, params), t -> failed(message, t));
 
         if (WriteWouldBlockException.inScope())
         {
