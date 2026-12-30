@@ -38,7 +38,9 @@ import org.junit.Test;
 import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.cql3.CQLStatement;
 import org.apache.cassandra.cql3.CQLTester;
+import org.apache.cassandra.cql3.QueryEvents;
 import org.apache.cassandra.cql3.QueryOptions;
 import org.apache.cassandra.cql3.QueryProcessor;
 import org.apache.cassandra.cql3.statements.ModificationStatement;
@@ -284,6 +286,38 @@ public class CqlInlineWriteTest extends CQLTester
         session.execute(insert.bind(101, 1).setConsistencyLevel(com.datastax.driver.core.ConsistencyLevel.ANY));
         assertEquals("LWT and CL ANY take the request pool", 2, InlineRequests.inlineWriteFallbackCount() - fallbacks);
         assertRows(execute("SELECT v FROM %s WHERE k IN (100, 101)"), row(1), row(1));
+    }
+
+    @Test
+    public void queryListenersRunOffTheLoop() throws Throwable
+    {
+        Session session = sessionNet();
+        PreparedStatement insert = session.prepare(formatQuery("INSERT INTO %s (k, v) VALUES (?, ?)"));
+        AtomicInteger notified = new AtomicInteger(), onLoop = new AtomicInteger();
+        QueryEvents.Listener listener = new QueryEvents.Listener()
+        {
+            @Override
+            public void executeSuccess(CQLStatement statement, String query, QueryOptions options, QueryState state, long queryTime, org.apache.cassandra.transport.Message.Response response)
+            {
+                notified.incrementAndGet();
+                if (NativeLoops.currentIndex() >= 0)
+                    onLoop.incrementAndGet();
+            }
+        };
+        QueryEvents.instance.registerListener(listener);
+        try
+        {
+            long writes = InlineRequests.inlineWriteCount();
+            for (int k = 0; k < 10; k++)
+                session.execute(insert.bind(k, k));
+            assertEquals(10, notified.get());
+            assertEquals("a listener may block, so it must not run on an event loop", 0, onLoop.get());
+            assertEquals("no write runs inline while a listener is registered", writes, InlineRequests.inlineWriteCount());
+        }
+        finally
+        {
+            QueryEvents.instance.unregisterListener(listener);
+        }
     }
 
     @Test

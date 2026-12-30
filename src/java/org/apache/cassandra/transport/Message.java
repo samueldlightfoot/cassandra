@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.apache.cassandra.concurrent.ExecutorLocals;
+import org.apache.cassandra.cql3.QueryEvents;
 import org.apache.cassandra.service.QueryState;
 import org.apache.cassandra.service.StorageService;
 import org.apache.cassandra.tracing.Tracing;
@@ -332,7 +333,11 @@ public abstract class Message
             Future<Response> future;
             try
             {
-                future = executeAsync(queryState, requestTime, shouldTrace);
+                // The query listeners may block, and an asynchronous execution runs them on whichever thread completes
+                // it, perhaps an event loop. With any registered, execute here as the synchronous path does.
+                future = QueryEvents.instance.hasListeners() && NativeLoops.currentIndex() < 0
+                         ? ImmediateFuture.success(execute(queryState, requestTime, shouldTrace))
+                         : executeAsync(queryState, requestTime, shouldTrace);
             }
             catch (Throwable t)
             {

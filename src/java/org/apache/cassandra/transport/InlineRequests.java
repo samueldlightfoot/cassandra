@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import org.apache.cassandra.concurrent.ImmediateExecutor;
 import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.cql3.QueryEvents;
 import org.apache.cassandra.cql3.QueryHandler;
 import org.apache.cassandra.cql3.QueryProcessor;
 import org.apache.cassandra.cql3.functions.Function;
@@ -201,7 +202,8 @@ public final class InlineRequests
         {
             if (request instanceof BatchMessage)
                 return inlineWriteFallback();
-            if (!(request instanceof ExecuteMessage))
+            // The full query and audit logs' listeners may block
+            if (!(request instanceof ExecuteMessage) || QueryEvents.instance.hasListeners())
                 return false;
             // Custom query handlers run arbitrary code in getPrepared/execute
             if (!(ClientState.getCQLQueryHandler() instanceof QueryProcessor))
@@ -337,7 +339,8 @@ public final class InlineRequests
      */
     private static InlineRead resolve(Message.Request request)
     {
-        if (!(request instanceof ExecuteMessage))
+        // The full query and audit logs' listeners may block
+        if (!(request instanceof ExecuteMessage) || QueryEvents.instance.hasListeners())
             return null;
 
         // Custom query handlers run arbitrary code in getPrepared/execute; only route the built-in one.
