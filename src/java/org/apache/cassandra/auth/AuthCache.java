@@ -33,6 +33,8 @@ import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
+import javax.annotation.Nullable;
+
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Policy;
@@ -236,6 +238,20 @@ public class AuthCache<K, V> implements AuthCacheMBean, UnweightedCacheSize, Shu
             return loadFunction.apply(k);
 
         return cache.get(k);
+    }
+
+    /** @return true if {@code k} is cached, so {@link #get} returns it without loading */
+    public boolean isCached(K k)
+    {
+        return getIfCached(k) != null;
+    }
+
+    /** @return {@code k}'s cached value, or null if {@link #get} would load it */
+    @Nullable
+    public V getIfCached(K k)
+    {
+        LoadingCache<K, V> cache = this.cache;
+        return cache == null ? null : cache.getIfPresent(k);
     }
 
     /**

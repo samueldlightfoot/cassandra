@@ -21,16 +21,23 @@ package org.apache.cassandra.transport;
 import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import com.codahale.metrics.Counter;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.Lists;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.auth.AuthenticatedUser;
+import org.apache.cassandra.auth.IResource;
+import org.apache.cassandra.auth.Permission;
+import org.apache.cassandra.auth.Resources;
+import org.apache.cassandra.auth.Roles;
 import org.apache.cassandra.concurrent.ImmediateExecutor;
 import org.apache.cassandra.config.Config;
 import org.apache.cassandra.config.DatabaseDescriptor;
@@ -63,6 +70,7 @@ import org.apache.cassandra.transport.messages.BatchMessage;
 import org.apache.cassandra.transport.messages.ExecuteMessage;
 import org.apache.cassandra.utils.ByteBufferUtil;
 import org.apache.cassandra.utils.NoSpamLogger;
+import org.apache.cassandra.utils.Pair;
 
 import static org.apache.cassandra.config.CassandraRelevantProperties.ASYNC_COORDINATOR_READS;
 import static org.apache.cassandra.config.CassandraRelevantProperties.CQL_ASYNC_REQUESTS;
@@ -218,7 +226,9 @@ public final class InlineRequests
             if (!(prepared.statement instanceof ModificationStatement))
                 return false;
             // Only a registered loop's thread takes the local apply's non-blocking path
-            if (NativeLoops.currentIndex() < 0 || !mayWriteOnLoop((ModificationStatement) prepared.statement, exec.options.getConsistency()))
+            ModificationStatement statement = (ModificationStatement) prepared.statement;
+            if (NativeLoops.currentIndex() < 0 || !mayWriteOnLoop(statement, exec.options.getConsistency())
+                || !authorizationIsCached(request, statement.metadata(), Permission.MODIFY))
                 return inlineWriteFallback();
             inlineWrites.inc();
             return true;
@@ -397,7 +407,55 @@ public final class InlineRequests
         // The read executor pins these reads to the local replica (AbstractReadExecutor.getReadExecutor)
         if (!quorum && !isLocalFullReplica(plan.keyspace, key))
             return null;
+        if (!authorizationIsCached(request, plan.metadata, Permission.SELECT))
+            return null;
         return quorum ? InlineRead.QUORUM : InlineRead.LOCAL;
+    }
+
+    /**
+     * True if authorizing {@code permission} on {@code table} for {@code request}'s client reads no auth table: each
+     * role and permission its checks look up is cached. A miss loads synchronously, at the auth read consistency level.
+     */
+    private static boolean authorizationIsCached(Message.Request request, TableMetadata table, Permission permission)
+    {
+        // CIDR checks have caches of their own, not looked up here
+        if (DatabaseDescriptor.getCIDRAuthorizer().requireAuthorization())
+            return false;
+        boolean data = DatabaseDescriptor.getAuthorizer().requireAuthorization();
+        boolean network = DatabaseDescriptor.getNetworkAuthorizer().requireAuthorization();
+        if (!data && !network)
+            return true;
+        if (!(request.connection() instanceof ServerConnection))
+            return false;
+
+        AuthenticatedUser user = ((ServerConnection) request.connection()).getClientState().getUser();
+        // Not logged in: refused at once, reading nothing
+        if (user == null)
+            return true;
+        if (network && !AuthenticatedUser.networkPermissionsCache.isCached(user.getPrimaryRole()))
+            return false;
+        if (!data)
+            return true;
+        // A view is authorized against its base table, not looked up here
+        if (table.isView())
+            return false;
+        // Superuser status, which every data permission check asks
+        if (DatabaseDescriptor.isAuthenticationRequired() && !user.isAnonymous() && !Roles.cache.isCached(user.getPrimaryRole()))
+            return false;
+        // As ClientState walks the chain: each level is looked up until one grants the permission
+        List<? extends IResource> chain = Resources.chain(table.resource);
+        if (DatabaseDescriptor.getAuthFromRoot())
+            chain = Lists.reverse(chain);
+        for (IResource resource : chain)
+        {
+            Set<Permission> granted = AuthenticatedUser.permissionsCache.getIfCached(Pair.create(user, resource));
+            if (granted == null)
+                return false;
+            if (granted.contains(permission))
+                return true;
+        }
+        // Refused, reading nothing more
+        return true;
     }
 
     private static boolean isLocalFullReplica(Keyspace keyspace, DecoratedKey key)
