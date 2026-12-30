@@ -278,10 +278,15 @@ public class CQLMessageHandler<M extends Message> extends AbstractMessageHandler
         return true;
     }
 
-    // A task rather than a direct call: the limit is released from inside the Flusher, which must not decode frames
+    // A task rather than a direct call: the limit is released from inside the Flusher, which must not decode frames.
+    // A connection that closed while paused has already closed its decoder; reactivating would close it, and release
+    // its client's limits, a second time.
     void scheduleResume()
     {
-        channel.eventLoop().execute(this::reactivateDecoder);
+        channel.eventLoop().execute(() -> {
+            if (!isClosed())
+                reactivateDecoder();
+        });
     }
 
     private boolean processRequestAndUpdateMetrics(ShareableBytes bytes, Envelope.Header header, int messageSize, Overload backpressure)

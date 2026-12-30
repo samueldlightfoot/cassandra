@@ -18,14 +18,21 @@
 
 package org.apache.cassandra.transport;
 
+import java.lang.reflect.Field;
+
 import org.junit.BeforeClass;
 import org.junit.Test;
 
 import org.apache.cassandra.config.DatabaseDescriptor;
+import org.apache.cassandra.net.AbstractMessageHandler;
+import org.apache.cassandra.net.FrameDecoder;
+
+import io.netty.channel.embedded.EmbeddedChannel;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -81,5 +88,32 @@ public class NativeLoopRequestLimitTest
         verify(handler, never()).scheduleResume();
         limit.release();
         verify(handler, times(1)).scheduleResume();
+    }
+
+    @Test
+    public void aConnectionClosedWhilePausedIsNotReactivated() throws Exception
+    {
+        CQLMessageHandler<?> handler = mock(CQLMessageHandler.class, CALLS_REAL_METHODS);
+        EmbeddedChannel channel = new EmbeddedChannel();
+        FrameDecoder decoder = mock(FrameDecoder.class);
+        set(handler, "channel", channel);
+        set(handler, "decoder", decoder);
+        set(handler, "isClosed", true);
+
+        handler.scheduleResume();
+        channel.runPendingTasks();
+        verify(decoder, never()).reactivate();
+
+        set(handler, "isClosed", false);
+        handler.scheduleResume();
+        channel.runPendingTasks();
+        verify(decoder, times(1)).reactivate();
+    }
+
+    private static void set(Object target, String name, Object value) throws ReflectiveOperationException
+    {
+        Field field = AbstractMessageHandler.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

@@ -489,6 +489,12 @@ public abstract class AbstractMessageHandler extends ChannelInboundHandlerAdapte
     }
 
 
+    /** @return true once the channel has gone inactive and this handler has closed */
+    protected boolean isClosed()
+    {
+        return isClosed;
+    }
+
     @Override
     public void channelInactive(ChannelHandlerContext ctx)
     {
