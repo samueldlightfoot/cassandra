@@ -23,6 +23,7 @@ import com.codahale.metrics.Counter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.apache.cassandra.concurrent.ExecutionFailure;
 import org.apache.cassandra.concurrent.Stage;
 import org.apache.cassandra.db.ColumnFamilyStore;
 import org.apache.cassandra.db.ReadCommand;
@@ -146,8 +147,7 @@ public final class InlineReads
                 ReadWouldBlockException.enterScope();
                 try
                 {
-                    localRead.run();
-                    if (hits != null)
+                    if (runCatching(localRead) && hits != null)
                         hits.record(!ReadWouldBlockException.gaveUp());
                 }
                 finally
@@ -157,11 +157,29 @@ public final class InlineReads
             }
             else
             {
-                localRead.run();
+                runCatching(localRead);
             }
             ownerInline.inc();
             return true;
         }
         return false;
+    }
+
+    /**
+     * A local read that throws has already failed its replica on the handler, so the other replicas can still answer;
+     * letting the throw unwind here would fail the whole client read. Handled as a {@link Stage#READ} worker would.
+     */
+    private static boolean runCatching(Runnable localRead)
+    {
+        try
+        {
+            localRead.run();
+            return true;
+        }
+        catch (Throwable t)
+        {
+            ExecutionFailure.handle(t);
+            return false;
+        }
     }
 }
